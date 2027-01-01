@@ -1,34 +1,42 @@
 # Kick Auto Chat
 
-Posts messages on a timer from your own Kick account. You need Node 22.6 or newer. Running it needs no packages; `npm install` only adds types for your editor.
+A Windows app that posts messages on a timer from your own Kick account. It is one file, `KickAutoChat.exe`, with nothing else to install on Windows 10 or 11 (64-bit). If the PC is missing Microsoft's WebView2 component, the app offers its download page.
 
 ## Setup
 
 1. Turn on 2FA in your Kick account, then open https://kick.com/settings/developer and create an app.
 2. Set the app's redirect URL to exactly `http://localhost:3000/callback`.
-3. Allow these permissions: `user:read`, `channel:read`, `chat:write`.
-4. Copy `env.example` to `.env` and paste in the client ID and secret.
-5. Your own channel is ready to use. Add others on the page, only where the streamer agreed.
-6. Run `npm start`, open http://localhost:3000 and click **Log in with Kick**.
+3. Under **Scopes requested**, tick only these 3:
+   - Read user information (including email address)
+   - Read channel information
+   - Write to chat feed
+4. Open `KickAutoChat.exe`, paste in the client ID and secret, and click **Log in with Kick**.
+5. Your own channel is ready to use. Add others in the app, only where the streamer agreed.
 
-## Desktop app
+Login opens your browser and uses port 3000 until it finishes. If another program is using that port, the app tells you.
 
-Open **Kick Auto Chat** from the desktop shortcut. It starts the server hidden and shows the page in its own window. Minimizing or closing the window keeps it running next to the clock. Your messages and settings are saved. Use **Quit app** to shut everything down.
+Minimizing or closing the window keeps the app running next to the clock. Use **Quit app** to shut it down.
 
-To rebuild it after changing `desktop/` (needs the .NET 10 SDK), quit the app and run:
+## Share it
+
+Send people `KickAutoChat.exe` only. Each person sets up their own Kick app and logs in with their own account. The exe isn't signed, so Windows may show a "Windows protected your PC" warning the first time.
+
+Your keys, login and channels are encrypted in `%LOCALAPPDATA%\KickAutoChat`, not stored in the exe.
+
+## Build
+
+Needs the .NET 10 SDK. Quit the app first, then run:
 
 ```
 dotnet publish desktop -c Release -o app
 ```
 
-Changes to `server.ts` need no rebuild. Quit the app and open it again.
+The result is `app\KickAutoChat.exe`.
 
 ## Limits
 
 - One account and one channel at a time.
-- Before using it in other people's channels, set `AUTO_LABEL` in `server.ts` to `"(auto)"`, so their chat can tell the messages are automated. It is empty by default.
+- Before using it in other people's channels, set `AutoLabel` in `desktop/Bot.cs` to `"(auto)"` and rebuild, so their chat can tell the messages are automated. It is empty by default.
 - In other people's channels, waits under 30 seconds stop after 20 messages.
 - The shortest wait is 5 seconds. It runs until you press Stop, unless you set **Stop after**.
 - It slows down when Kick rate limits it, and stops if Kick refuses a message.
-
-Keep `.env` and `tokens.json` private. `tokens.json` is your Kick login.

@@ -1,0 +1,83 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kick Auto Chat</title><style>
+:root{color-scheme:dark;--bg:#0e1110;--panel:#161a18;--field:#0e1110;--line:#2a312d;--text:#e9eeea;--dim:#9ba79f;--green:#53fc18}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
+header{position:sticky;top:0;z-index:1;display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;padding:14px 24px;background:var(--panel);border-bottom:1px solid var(--line)}
+.status{flex:1 1 260px;min-width:0}#who{display:flex;align-items:center;gap:9px;font-size:17px;font-weight:600}
+#who::before{content:"";flex:none;width:9px;height:9px;border-radius:50%;background:#5d6861}.on #who::before{background:var(--green)}
+#upNext{color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.actions{display:flex;flex-wrap:wrap;gap:8px}
+button{padding:9px 16px;border:1px solid var(--line);border-radius:8px;background:#212724;color:inherit;font:inherit;font-weight:600;cursor:pointer}
+button:hover{background:#2a312d}.go{background:var(--green);border-color:var(--green);color:#0b1a04}.go:hover{background:#74ff43}
+button:disabled{opacity:.4;cursor:default}:focus-visible{outline:1px solid var(--text);outline-offset:2px}
+#error{color:#ff9c8f;padding:12px 24px 0}#error:empty{display:none}
+main{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:20px;max-width:1160px;margin:auto;padding:20px 24px}
+section{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px 20px}.side{display:grid;gap:20px;align-content:start}
+h2{margin:0 0 14px;font-size:16px}label{display:block;margin-bottom:14px;font-weight:600}.hint{margin:0;color:var(--dim);font-size:13px}
+input,select,textarea{display:block;width:100%;margin-top:6px;padding:9px 12px;background:var(--field);color:inherit;border:1px solid #3a443e;border-radius:8px;font:inherit;font-weight:400;transition:border-color .12s}
+input:not([type=checkbox]),select{height:42px}::placeholder{color:#829086}
+input:hover,select:hover,textarea:hover{border-color:#5a675f}
+input:focus-visible,select:focus-visible,textarea:focus-visible{outline:0;border-color:var(--green)}
+input[type=number]{appearance:textfield}input::-webkit-inner-spin-button{display:none}
+input[type=checkbox]{flex:none;width:18px;height:18px;accent-color:var(--green)}
+select{cursor:pointer}select,::picker(select){appearance:base-select}
+select{display:flex;align-items:center;justify-content:space-between}select::picker-icon{color:var(--dim);font-size:11px;transition:rotate .12s}select:open::picker-icon{rotate:180deg}
+::picker(select){margin-top:6px;padding:5px;background:#1c211e;border:1px solid #3a443e;border-radius:10px;box-shadow:0 12px 28px rgb(0 0 0/.5)}
+option{display:flex;align-items:center;justify-content:space-between;padding:8px 10px;border-radius:6px;min-height:0}option:hover,option:focus{background:#2a312d;outline:0}option:checked{color:var(--green);font-weight:600}option::checkmark{order:1;color:var(--green)}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+textarea{resize:vertical}.insert{display:flex;gap:8px;align-items:end;margin-bottom:14px}.insert label{flex:1;min-width:0;margin:0}.insert button{height:42px}
+details{margin-bottom:14px}summary{cursor:pointer;font-weight:600;margin-bottom:10px}.check{display:flex;gap:10px;align-items:center;font-weight:400}.check input{width:auto;margin:0}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+#log{list-style:none;margin:0;padding:0;max-height:300px;overflow:auto;font-size:13px}#log li{display:grid;grid-template-columns:auto 1fr;gap:10px;padding:7px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}#log li:first-child{border:0}#log time{color:var(--dim)}#log:empty::after{content:"Nothing sent yet.";color:var(--dim)}
+footer{display:flex;justify-content:flex-end;gap:8px;max-width:1160px;margin:auto;padding:0 24px 24px}
+.welcome{max-width:420px;margin:12vh auto;text-align:center}.welcome p{margin:0 0 20px;color:var(--dim)}.welcome #problem{color:#ff9c8f}.welcome p:empty{display:none}.welcome .hint{margin:14px 0 0}
+.link{display:block;margin:28px auto 0;padding:4px;border:0;background:none;color:var(--dim);font-size:13px;font-weight:400;text-decoration:underline}.link:hover{background:none;color:var(--text)}
+#setup{max-width:480px;margin-top:6vh;text-align:left}#setup ol{margin:0 0 20px;padding-left:20px}#setup li{margin-bottom:8px}#setup .ticks{list-style:none;margin:8px 0 0;padding:0}#setup .ticks li{display:flex;gap:9px;margin-bottom:4px}.ticks li::before{content:"✓";color:var(--green);font-weight:700}a{color:var(--green)}code{font-family:Consolas,monospace;font-size:14px;user-select:all}
+@media(max-width:760px){main{grid-template-columns:1fr}}</style>
+<header id="bar"><div class="status"><div id="who" role="status">Loading…</div><div id="upNext" hidden></div></div>
+<div class="actions" id="actions" hidden><button class="go" id="start" form="form">Start</button><button type="button" id="stop">Stop</button><button type="button" id="hide">Minimize to background</button></div></header>
+<div id="error" role="alert"></div>
+<div class="welcome" id="welcome" hidden><h2>Connect your Kick account</h2><p>Messages are sent from your account.</p><p id="problem"></p><button type="button" class="go" id="login">Log in with Kick</button><p class="hint" id="waiting">Finish logging in in your browser.</p><button type="button" class="link" id="edit">Change client ID and secret</button></div>
+<form class="welcome" id="setup" hidden><h2>Set up your Kick app</h2><ol><li>Turn on 2FA in your Kick account, then open <a href="https://kick.com/settings/developer" target="_blank">Kick's developer settings</a> and create an app.</li>
+<li>Set its redirect URL to <code>%REDIRECT%</code></li><li>Under <b>Scopes requested</b>, tick only these 3:<ul class="ticks"><li>Read user information (including email address)</li><li>Read channel information</li><li>Write to chat feed</li></ul></li><li>Paste its client ID and secret here. They stay on this PC.</li></ol>
+<label>Client ID<input id="clientId" autocomplete="off" spellcheck="false" required></label><label>Client secret<input id="clientSecret" type="password" autocomplete="off" required></label><button class="go">Save</button> <button type="button" id="cancel" hidden>Cancel</button></form>
+<form id="insert"></form><form id="add"></form><form id="form" hidden><main>
+<section><h2>Messages</h2>
+<label>Repeat these, one per line<textarea id="messages" rows="9">What do you think of {game} so far?
+Live for {uptime} now, who was here from the start?
+Welcome to {channel}'s chat!</textarea></label>
+<div class="insert"><label>Insert a message<input id="nextText" form="insert" autocomplete="off" required></label><button id="insertButton" form="insert">Send next</button></div>
+<label>Send once at the start (optional)<textarea id="once" rows="2"></textarea></label>
+<p class="hint">You can use {channel} {title} {game} {viewers} {uptime} {time}.</p></section>
+<div class="side"><section><h2>Channel</h2>
+<div class="insert"><label>Send to<select id="channel"></select></label><button type="button" id="remove" hidden>Remove</button></div>
+<details><summary>Add a channel</summary><label>Channel name or kick.com link<input id="newChannel" form="add" autocomplete="off" required></label>
+<label class="check"><input id="agreed" type="checkbox" form="add" required>The streamer agreed to automated messages</label><button form="add">Add channel</button></details>
+<p class="hint">In other people's channels, %LIMITS%</p></section>
+<section><h2>Timing</h2>
+<div class="row"><label>Shortest wait (s)<input id="min" type="number" min="%MIN%" value="60"></label><label>Longest wait (s)<input id="max" type="number" min="%MIN%" value="120"></label></div>
+<div class="row"><label>Order<select id="order"><option value="loop">In order</option><option value="random">Random</option></select></label><label>Stop after<input id="limit" type="number" min="1" placeholder="No limit"></label></div>
+<p class="hint">Your messages and settings are saved on this PC.</p></section>
+<section><h2>Activity</h2><ul id="log"></ul></section></div></main></form>
+<footer><button type="button" id="logout" hidden>Log out</button><button type="button" id="quit">Quit app</button></footer><script>
+const $=id=>document.getElementById(id),fields=["messages","once","order","min","max","limit"];let editing=false,shown="",channels="",added=[];
+function picked(){localStorage.setItem("channel",$("channel").value);$("remove").hidden=!added.includes($("channel").value)}
+for(const k of fields){const v=localStorage.getItem(k);if(v!==null)$(k).value=v;$(k).addEventListener("input",()=>localStorage.setItem(k,$(k).value))}
+async function post(path,body={}){try{const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});const j=await r.json();$("error").textContent=j.error||"";show(j.state);return j}catch{$("error").textContent="Something went wrong. Quit the app and open it again.";return{error:true}}}
+function show(s){if(!s)return;const r=s.run;const setup=!s.user&&(!s.ready||editing);$("setup").hidden=!setup;$("cancel").hidden=!s.ready;$("welcome").hidden=!!s.user||setup;$("problem").textContent=s.problem;$("waiting").hidden=!s.waiting;$("form").hidden=$("actions").hidden=$("logout").hidden=!s.user;$("bar").className=r?"on":"";
+$("who").textContent=!s.user?s.ready?"Not logged in":"Not set up yet":r?"Running in "+r.channel+"'s chat: "+r.sent+(r.limit?" of "+r.limit:"")+" sent, next in "+s.next+"s":"Stopped. Ready to chat as "+s.user;
+$("upNext").hidden=$("insertButton").disabled=!r;$("upNext").textContent=r?"Next: "+r.upNext:"";$("nextText").placeholder=r?"Goes out next, one time only":"Press Start first";
+$("start").textContent=r?"Apply changes":"Start";$("stop").disabled=!r;
+added=s.added;if(s.channels.join()!==channels){channels=s.channels.join();const was=localStorage.getItem("channel");$("channel").replaceChildren(...s.channels.map(c=>new Option(c,c)));if(s.channels.includes(was))$("channel").value=was;$("remove").hidden=!added.includes($("channel").value)}
+const now=JSON.stringify(s.log);if(now!==shown){shown=now;$("log").replaceChildren(...s.log.map(l=>{const li=document.createElement("li"),t=document.createElement("time"),d=document.createElement("span");t.textContent=l.time;d.textContent=l.text;li.append(t,d);return li}))}}
+$("form").onsubmit=e=>{e.preventDefault();post("/start",Object.fromEntries(["channel",...fields].map(k=>[k,$(k).value])))};
+$("channel").onchange=picked;$("remove").onclick=()=>post("/channels/remove",{channel:$("channel").value});
+$("add").onsubmit=async e=>{e.preventDefault();const j=await post("/channels/add",{channel:$("newChannel").value,agreed:$("agreed").checked});if(j.channel){$("add").reset();$("channel").value=j.channel;picked()}};
+$("insert").onsubmit=async e=>{e.preventDefault();const j=await post("/next",{text:$("nextText").value});if(!j.error)$("insert").reset()};
+$("stop").onclick=()=>post("/stop");$("logout").onclick=()=>post("/logout");
+$("login").onclick=()=>post("/login");$("edit").onclick=()=>{editing=true;$("welcome").hidden=true;$("setup").hidden=false};
+$("cancel").onclick=()=>{editing=false;$("setup").reset();$("setup").hidden=true;$("welcome").hidden=false};
+$("setup").onsubmit=e=>{e.preventDefault();editing=false;post("/setup",{id:$("clientId").value,secret:$("clientSecret").value});$("setup").reset()};
+for(const k of["hide","quit"])$(k).onclick=()=>window.chrome.webview.postMessage(k);
+async function poll(){try{show(await(await fetch("/state")).json())}catch{}setTimeout(poll,1000)}poll()</script></html>

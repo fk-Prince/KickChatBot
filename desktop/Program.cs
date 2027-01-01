@@ -1,4 +1,7 @@
 using System.Diagnostics;
+using System.Drawing.Drawing2D;
+using System.Text;
+using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
@@ -8,60 +11,51 @@ static class Program
     static void Main()
     {
         ApplicationConfiguration.Initialize();
-        using var show = new EventWaitHandle(false, EventResetMode.AutoReset, "KickAutoChat.Show", out var first);
-        if (!first)
-        {
-            show.Set();
-            return;
-        }
-        var root = FindRoot();
-        if (root is null)
-        {
-            MessageBox.Show("server.ts was not found. Keep this app inside the kick-auto-chat folder.", "Kick Auto Chat");
-            return;
-        }
-        Application.Run(new MainForm(root, show));
-    }
-
-    static string? FindRoot()
-    {
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
-            if (File.Exists(Path.Combine(dir.FullName, "server.ts"))) return dir.FullName;
-        return null;
+        var data = Environment.GetEnvironmentVariable("KICK_DATA_DIR")
+            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KickAutoChat");
+        Directory.CreateDirectory(data);
+        using var show = new EventWaitHandle(false, EventResetMode.AutoReset, "KickAutoChat:" + data.ToLowerInvariant().Replace('\\', '/'), out var first);
+        if (first) Application.Run(new MainForm(data, show));
+        else show.Set();
     }
 }
 
 sealed class MainForm : Form
 {
-    readonly string root;
-    readonly string baseUrl;
-    readonly HttpClient http = new() { Timeout = TimeSpan.FromSeconds(5) };
-    readonly WebView2 view = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(16, 19, 18) };
+    // Not a real address. The window answers these requests itself and nothing listens on the port.
+    // It matches the old server's address so messages saved by earlier versions still load.
+    const string Origin = "http://localhost:3000";
+
+    readonly string data;
+    readonly Bot bot;
+    readonly WebView2 view = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(14, 17, 16) };
     readonly NotifyIcon tray = new() { Text = "Kick Auto Chat", Visible = true };
-    readonly List<string> errors = [];
-    Process? server;
+    readonly LoadingDots loading = new() { Dock = DockStyle.Fill };
     bool quitting;
 
-    public MainForm(string root, EventWaitHandle show)
+    public MainForm(string data, EventWaitHandle show)
     {
-        this.root = root;
-        baseUrl = $"http://localhost:{ReadPort()}";
-        http.DefaultRequestHeaders.Add("Origin", baseUrl);
+        this.data = data;
+        bot = new Bot(data);
+        bot.LoggedIn += Restore;
 
         Text = "Kick Auto Chat";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-        BackColor = Color.FromArgb(16, 19, 18);
+        BackColor = view.DefaultBackgroundColor;
         ClientSize = new Size(1040, 760);
         MinimumSize = new Size(420, 480);
         StartPosition = FormStartPosition.CenterScreen;
+        loading.BackColor = BackColor;
         Controls.Add(view);
+        Controls.Add(loading);
+        loading.BringToFront();
 
         tray.Icon = Icon;
         tray.DoubleClick += (_, _) => Restore();
         tray.ContextMenuStrip = new ContextMenuStrip();
         tray.ContextMenuStrip.Items.Add("Open", null, (_, _) => Restore());
-        tray.ContextMenuStrip.Items.Add("Stop sending", null, async (_, _) => await Post("/stop"));
-        tray.ContextMenuStrip.Items.Add("Quit", null, async (_, _) => await Quit());
+        tray.ContextMenuStrip.Items.Add("Stop sending", null, (_, _) => bot.Stop("you pressed Stop"));
+        tray.ContextMenuStrip.Items.Add("Quit", null, (_, _) => Quit());
 
         ThreadPool.RegisterWaitForSingleObject(show, (_, _) => { if (IsHandleCreated) BeginInvoke(Restore); }, null, -1, false);
     }
@@ -71,78 +65,64 @@ sealed class MainForm : Form
         base.OnLoad(e);
         try
         {
-            if (!await IsUp()) await StartServer();
-            var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KickAutoChat");
             await view.EnsureCoreWebView2Async(await CoreWebView2Environment.CreateAsync(null, data));
-            view.CoreWebView2.Settings.AreDevToolsEnabled = false;
-            view.CoreWebView2.NavigationStarting += (_, a) =>
+            var core = view.CoreWebView2;
+            core.Settings.AreDevToolsEnabled = false;
+            core.AddWebResourceRequestedFilter(Origin + "/*", CoreWebView2WebResourceContext.All);
+            core.WebResourceRequested += Answer;
+            core.NavigationStarting += (_, a) => a.Cancel = a.Uri != Origin + "/";
+            core.NewWindowRequested += (_, a) =>
             {
-                if (a.Uri.StartsWith(baseUrl + "/") && !a.Uri.StartsWith(baseUrl + "/login")) return;
-                a.Cancel = true;
-                OpenInBrowser(a.Uri);
+                a.Handled = true;
+                if (a.Uri.StartsWith("https://")) OpenInBrowser(a.Uri);
             };
-            view.CoreWebView2.NewWindowRequested += (_, a) => { a.Handled = true; OpenInBrowser(a.Uri); };
-            view.CoreWebView2.WebMessageReceived += async (_, a) =>
+            core.WebMessageReceived += (_, a) =>
             {
-                if (!a.Source.StartsWith(baseUrl + "/")) return;
-                if (a.TryGetWebMessageAsString() == "quit") await Quit();
+                if (a.TryGetWebMessageAsString() == "quit") Quit();
                 else Hide();
             };
-            view.CoreWebView2.Navigate(baseUrl + "/");
+            core.NavigationCompleted += (_, _) => loading.Dispose();
+            await bot.Load();
+            core.Navigate(Origin + "/");
+        }
+        catch (WebView2RuntimeNotFoundException)
+        {
+            if (MessageBox.Show(this, "This PC is missing Microsoft Edge WebView2, a free Windows component. Open the download page?", "Kick Auto Chat", MessageBoxButtons.YesNo) == DialogResult.Yes)
+                OpenInBrowser("https://developer.microsoft.com/microsoft-edge/webview2/");
+            Quit();
         }
         catch (Exception ex)
         {
             MessageBox.Show(this, ex.Message, "Kick Auto Chat could not start");
-            await Quit();
+            Quit();
         }
     }
 
-    async Task StartServer()
+    async void Answer(object? sender, CoreWebView2WebResourceRequestedEventArgs e)
     {
-        server = new Process
+        using var deferral = e.GetDeferral();
+        var path = new Uri(e.Request.Uri).AbsolutePath;
+        var (status, type, text) = (200, "text/html", "");
+        if (path == "/")
         {
-            StartInfo = new ProcessStartInfo("node", "--experimental-strip-types server.ts")
-            {
-                WorkingDirectory = root,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-            },
-        };
-        server.ErrorDataReceived += (_, a) => { if (a.Data is not null) lock (errors) if (errors.Count < 10) errors.Add(a.Data); };
-        try { server.Start(); }
-        catch (System.ComponentModel.Win32Exception) { server = null; throw new Exception("Node.js was not found. Install Node 22.6 or newer."); }
-        server.BeginOutputReadLine();
-        server.BeginErrorReadLine();
-        for (var i = 0; i < 80; i++)
-        {
-            if (await IsUp()) return;
-            if (server.HasExited) break;
-            await Task.Delay(250);
+            text = Bot.Page();
         }
-        string details;
-        lock (errors) details = string.Join("\n", errors);
-        throw new Exception("The server did not start.\n\n" + details);
+        else
+        {
+            var body = e.Request.Content is { } content ? await new StreamReader(content).ReadToEndAsync() : "";
+            var (code, reply) = await bot.Handle($"{e.Request.Method} {path}", body);
+            (status, type, text) = (code, "application/json", JsonSerializer.Serialize(reply));
+        }
+        if (quitting) return;
+        e.Response = view.CoreWebView2.Environment.CreateWebResourceResponse(
+            new MemoryStream(Encoding.UTF8.GetBytes(text)), status, status == 200 ? "OK" : "Error", $"Content-Type: {type}; charset=utf-8\r\nCache-Control: no-store");
     }
 
-    async Task<bool> IsUp()
-    {
-        try { return (await http.GetAsync(baseUrl + "/state")).IsSuccessStatusCode; }
-        catch { return false; }
-    }
-
-    async Task Post(string path)
-    {
-        try { await http.PostAsync(baseUrl + path, new StringContent("{}")); } catch { }
-    }
-
-    async Task Quit()
+    void Quit()
     {
         if (quitting) return;
         quitting = true;
-        await Post("/quit");
-        if (server is { HasExited: false } && !server.WaitForExit(2000)) server.Kill(true);
+        bot.Stop("the app was closed");
         tray.Visible = false;
         Close();
     }
@@ -153,10 +133,6 @@ sealed class MainForm : Form
         {
             e.Cancel = true;
             Hide();
-        }
-        else if (!quitting && server is { HasExited: false })
-        {
-            server.Kill(true);
         }
         base.OnFormClosing(e);
     }
@@ -174,17 +150,43 @@ sealed class MainForm : Form
         Activate();
     }
 
-    static void OpenInBrowser(string uri)
+    static void OpenInBrowser(string uri) => Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true });
+}
+
+// Covers the window until the page is ready.
+sealed class LoadingDots : Control
+{
+    readonly System.Windows.Forms.Timer timer = new() { Interval = 16, Enabled = true };
+    readonly Stopwatch clock = Stopwatch.StartNew();
+
+    public LoadingDots()
     {
-        if (uri.StartsWith("http://") || uri.StartsWith("https://")) Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true });
+        DoubleBuffered = true;
+        ResizeRedraw = true;
+        timer.Tick += (_, _) => Invalidate();
     }
 
-    int ReadPort()
+    protected override void OnPaint(PaintEventArgs e)
     {
-        var text = Environment.GetEnvironmentVariable("PORT");
-        var file = Path.Combine(root, ".env");
-        if (text is null && File.Exists(file))
-            text = File.ReadLines(file).FirstOrDefault(l => l.StartsWith("PORT="))?["PORT=".Length..].Trim();
-        return int.TryParse(text, out var port) ? port : 3000;
+        base.OnPaint(e);
+        const int Jump = 320, Cycle = 3 * Jump + 240;
+        var scale = DeviceDpi / 96f;
+        float size = 14 * scale, gap = 12 * scale, height = 22 * scale;
+        var left = (Width - 3 * size - 2 * gap) / 2;
+        var now = clock.ElapsedMilliseconds % Cycle;
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        using var green = new SolidBrush(Color.FromArgb(83, 252, 24));
+        for (var i = 0; i < 3; i++)
+        {
+            var step = Math.Clamp((now - i * Jump) / (float)Jump, 0, 1);
+            var lift = height * 4 * step * (1 - step);
+            e.Graphics.FillEllipse(green, left + i * (size + gap), (Height - size) / 2 - lift, size, size);
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) timer.Dispose();
+        base.Dispose(disposing);
     }
 }
