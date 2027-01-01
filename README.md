@@ -39,6 +39,5 @@ The result is `app\KickAutoChat.exe`.
 
 - One account and one channel at a time.
 - Before using it in other people's channels, set `AutoLabel` in `desktop/Bot.cs` to `"(auto)"` and rebuild, so their chat can tell the messages are automated. It is empty by default.
-- In other people's channels, waits under 30 seconds stop after 20 messages.
 - The shortest wait is 5 seconds. It runs until you press Stop, unless you set **Stop after**.
-- It slows down when Kick rate limits it, and stops if Kick refuses a message.
+- It slows down when Kick rate limits it, and if Kick refuses a message it skips that one and carries on after at least 60 seconds. It stops if your Kick login no longer works.

@@ -61,7 +61,7 @@ sealed class Run
 sealed partial class Bot(string dataDir)
 {
     const string AutoLabel = "";
-    const int MinSeconds = 5, FastBelow = 30, FastMax = 20, MaxLength = 490;
+    const int MinSeconds = 5, MaxLength = 490;
 
     static readonly string Auth = Environment.GetEnvironmentVariable("KICK_AUTH_URL") ?? "https://id.kick.com";
     static readonly string Api = Environment.GetEnvironmentVariable("KICK_API_URL") ?? "https://api.kick.com";
@@ -88,7 +88,7 @@ sealed partial class Bot(string dataDir)
         return reader.ReadToEnd()
             .Replace("%REDIRECT%", Redirect)
             .Replace("%MIN%", $"{MinSeconds}")
-            .Replace("%LIMITS%", (AutoLabel == "" ? "" : $"messages end with {AutoLabel}, and ") + $"waits under {FastBelow}s stop after {FastMax} messages.");
+            .Replace("%LIMITS%", AutoLabel == "" ? "" : $"In other people's channels, messages end with {AutoLabel}.");
     }
 
     public async Task Load()
@@ -278,7 +278,7 @@ sealed partial class Bot(string dataDir)
         fields["client_secret"] = settings.ClientSecret;
         using var res = await http.PostAsync($"{Auth}/oauth/token", new FormUrlEncodedContent(fields));
         var text = await res.Content.ReadAsStringAsync();
-        if (!res.IsSuccessStatusCode) throw new KickError((int)res.StatusCode, $"Kick login failed ({(int)res.StatusCode}): {text[..Math.Min(200, text.Length)]}");
+        if (!res.IsSuccessStatusCode) throw new KickError((int)res.StatusCode is 400 or 403 ? 401 : (int)res.StatusCode, $"Kick login failed ({(int)res.StatusCode}): {text[..Math.Min(200, text.Length)]}");
         var t = JsonNode.Parse(text)!;
         var seconds = double.Parse(t["expires_in"]!.ToString(), CultureInfo.InvariantCulture);
         settings.Tokens = new(t["access_token"]!.ToString(), t["refresh_token"]!.ToString(), DateTimeOffset.UtcNow.AddSeconds(seconds));
@@ -428,7 +428,6 @@ sealed partial class Bot(string dataDir)
         var once = Lines(Text(input, "once"));
         if (messages.Count == 0 && once.Count == 0) throw new KickError(400, "Write at least one message.");
         Stop("settings changed");
-        if (min < FastBelow && channel != me!.Value.Slug) limit = Math.Min(limit, FastMax);
         run = new() { Channel = channel, Min = min, Max = max, Limit = limit, Once = once, Messages = messages, Loop = Text(input, "order") != "random" };
         Note($"Started in {channel}, {(double.IsInfinity(limit) ? "no message limit" : $"up to {limit} messages")}.");
         timer = new();
@@ -454,9 +453,14 @@ sealed partial class Bot(string dataDir)
                     wait = Math.Max(Math.Max(wait * 2, error.RetryAfter), 60);
                     Note($"Rate limited. Waiting {Math.Round(wait)}s.");
                 }
-                else if (error?.Status is >= 400 and < 500)
+                else if (error?.Status == 401)
                 {
                     Stop(error.Message);
+                }
+                else if (error?.Status is >= 400 and < 500)
+                {
+                    wait = Math.Max(wait, 60);
+                    Note($"Refused, will keep going in {Math.Round(wait)}s: {error.Message}");
                 }
                 else
                 {
@@ -489,9 +493,23 @@ sealed partial class Bot(string dataDir)
         }
         var content = string.Concat(text.Trim().EnumerateRunes().Take(MaxLength));
         if (r.Channel != me?.Slug) content = $"{content} {AutoLabel}".Trim();
-        var result = await Kick("/public/v1/chat", new { type = "user", broadcaster_user_id = channel["broadcaster_user_id"]!.GetValue<long>(), content });
-        if ((result as JsonObject)?["is_sent"]?.ToString() == "false") throw new KickError(403, "Kick did not accept the message.");
+        try
+        {
+            var result = await Kick("/public/v1/chat", new { type = "user", broadcaster_user_id = channel["broadcaster_user_id"]!.GetValue<long>(), content });
+            if ((result as JsonObject)?["is_sent"]?.ToString() == "false") throw new KickError(403, "Kick did not accept the message.");
+        }
+        catch (KickError e) when (e.Status is >= 400 and < 500 and not 401 and not 429)
+        {
+            Advance(r, single, text);
+            throw;
+        }
         r.Sent++;
+        Advance(r, single, text);
+        Note($"{me?.Name} in {r.Channel}: {content}");
+    }
+
+    static void Advance(Run r, bool single, string text)
+    {
         if (single)
         {
             r.Once.RemoveAt(0);
@@ -501,6 +519,5 @@ sealed partial class Bot(string dataDir)
             r.Last = text;
             r.Next = (r.Next + 1) % r.Messages.Count;
         }
-        Note($"{me?.Name} in {r.Channel}: {content}");
     }
 }
