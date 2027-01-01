@@ -2,6 +2,8 @@
 
 A Windows app that posts messages on a timer from your own Kick account. It is one file, `KickAutoChat.exe`, with nothing else to install on Windows 10 or 11 (64-bit). If the PC is missing Microsoft's WebView2 component, the app offers its download page.
 
+![Kick Auto Chat window with a message list, channel, timing and activity log](docs/screenshot.png)
+
 ## Setup
 
 1. Turn on 2FA in your Kick account, then open https://kick.com/settings/developer and create an app.
