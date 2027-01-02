@@ -27,7 +27,7 @@ sealed class MainForm : Form
     const string Origin = "http://localhost:3000";
 
     readonly string data;
-    readonly Bot bot;
+    readonly List<Bot> bots = [];
     readonly WebView2 view = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(14, 17, 16) };
     readonly NotifyIcon tray = new() { Text = "Kick Auto Chat", Visible = true };
     readonly LoadingDots loading = new() { Dock = DockStyle.Fill };
@@ -37,8 +37,13 @@ sealed class MainForm : Form
     public MainForm(string data, EventWaitHandle show)
     {
         this.data = data;
-        bot = new Bot(data);
-        bot.LoggedIn += Restore;
+        foreach (var folder in new[] { data, Path.Combine(data, "bot-2") })
+        {
+            Directory.CreateDirectory(folder);
+            var bot = new Bot(folder, bots);
+            bot.LoggedIn += Restore;
+            bots.Add(bot);
+        }
 
         Text = "Kick Auto Chat";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -56,7 +61,7 @@ sealed class MainForm : Form
         tray.DoubleClick += (_, _) => Restore();
         tray.ContextMenuStrip = new ContextMenuStrip();
         tray.ContextMenuStrip.Items.Add("Open", null, (_, _) => Restore());
-        tray.ContextMenuStrip.Items.Add("Stop sending", null, (_, _) => bot.Stop("you pressed Stop"));
+        tray.ContextMenuStrip.Items.Add("Stop sending", null, (_, _) => bots.ForEach(b => b.Stop("you pressed Stop")));
         tray.ContextMenuStrip.Items.Add("Quit", null, (_, _) => Quit());
 
         ThreadPool.RegisterWaitForSingleObject(show, (_, _) => { if (IsHandleCreated) BeginInvoke(Restore); }, null, -1, false);
@@ -84,7 +89,7 @@ sealed class MainForm : Form
                 else Hide();
             };
             core.NavigationCompleted += (_, _) => loading.Dispose();
-            await bot.Load();
+            foreach (var bot in bots) await bot.Load();
             core.Navigate(Origin + "/");
         }
         catch (WebView2RuntimeNotFoundException)
@@ -112,7 +117,8 @@ sealed class MainForm : Form
         else
         {
             var body = e.Request.Content is { } content ? await new StreamReader(content).ReadToEndAsync() : "";
-            var (code, reply) = await bot.Handle($"{e.Request.Method} {path}", body);
+            var bot = bots[path.StartsWith("/2/") ? 1 : 0];
+            var (code, reply) = await bot.Handle($"{e.Request.Method} {path[2..]}", body);
             (status, type, text) = (code, "application/json", JsonSerializer.Serialize(reply));
         }
         if (quitting) return;
@@ -124,7 +130,7 @@ sealed class MainForm : Form
     {
         if (quitting) return;
         quitting = true;
-        bot.Stop("the app was closed");
+        bots.ForEach(b => b.Stop("the app was closed"));
         tray.Visible = false;
         Close();
     }

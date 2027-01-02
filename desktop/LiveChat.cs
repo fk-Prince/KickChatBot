@@ -39,9 +39,9 @@ sealed partial class LiveChat(HttpClient http, string socketUrl = "wss://ws-{0}.
         _ = Run(slug, stop.Token);
     }
 
-    public ChatLine? Latest(string? me, int after, bool skipEmotes) => lines.LastOrDefault(l =>
+    public ChatLine? Latest(IEnumerable<string?> mine, int after, bool skipEmotes) => lines.LastOrDefault(l =>
         l.Number > after && l.Text.Trim() is { Length: > 0 } text && !text.StartsWith('!') && !Link().IsMatch(text) && !(skipEmotes && OnlyEmotes(text))
-        && !new[] { me, "KickBot", "BotRix" }.Contains(l.User, StringComparer.OrdinalIgnoreCase));
+        && !mine.Concat(["KickBot", "BotRix"]).Contains(l.User, StringComparer.OrdinalIgnoreCase));
 
     static bool OnlyEmotes(string text) => Emote().Replace(text, "").EnumerateRunes().All(r => Rune.GetUnicodeCategory(r)
         is UnicodeCategory.OtherSymbol or UnicodeCategory.ModifierSymbol or UnicodeCategory.NonSpacingMark or UnicodeCategory.Format or UnicodeCategory.SpaceSeparator);

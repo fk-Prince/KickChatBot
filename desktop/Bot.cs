@@ -61,7 +61,7 @@ sealed class Run
 }
 
 // Everything here runs on the UI thread, so it needs no locks.
-sealed partial class Bot(string dataDir)
+sealed partial class Bot(string dataDir, List<Bot> bots)
 {
     const string AutoLabel = "";
     const int MinSeconds = 5, MaxLength = 490;
@@ -87,6 +87,9 @@ sealed partial class Bot(string dataDir)
 
     public event Action? LoggedIn;
 
+    IEnumerable<Bot> Others => bots.Where(b => b != this);
+    IEnumerable<string?> Names => bots.Select(b => b.me?.Name);
+
     public static string Page()
     {
         using var reader = new StreamReader(typeof(Bot).Assembly.GetManifestResourceStream("page.html")!);
@@ -98,6 +101,7 @@ sealed partial class Bot(string dataDir)
 
     public async Task Load()
     {
+        ShareKeys();
         if (settings.Tokens is null) return;
         try { await LoadMe(); }
         catch (Exception e) { problem = $"Please log in again. {Explain(e)}"; }
@@ -111,7 +115,9 @@ sealed partial class Bot(string dataDir)
             string? channel = null;
             switch (route)
             {
-                case "POST /state": Show(Slug(Text(input, "channel"))); return (200, State());
+                case "POST /state":
+                    if (Text(input, "channel") != "") Show(Slug(Text(input, "channel")));
+                    return (200, State());
                 case "POST /setup": Setup(input); break;
                 case "POST /login": BeginLogin(); break;
                 case "POST /start": await Start(input); break;
@@ -154,6 +160,8 @@ sealed partial class Bot(string dataDir)
 
     object State() => new
     {
+        bots = bots.Select(b => new { name = b.me?.Name, running = b.run is not null }),
+        privately = Others.Any(b => b.me is not null),
         ready = settings.ClientId != "" && settings.ClientSecret != "",
         waiting = login is not null,
         problem,
@@ -166,7 +174,7 @@ sealed partial class Bot(string dataDir)
             sent = run.Sent,
             limit = double.IsInfinity(run.Limit) ? (double?)null : run.Limit,
             upNext = run.Once.Count > 0 ? $"{run.Once[0]} (once)"
-                : run.Chat?.Latest(me?.Name, run.Copied, run.SkipEmotes) is not null ? "the latest chat message"
+                : run.Chat?.Latest(Names, run.Copied, run.SkipEmotes) is not null ? "the latest chat message"
                 : run.Chat is not null && run.Messages.Count == 0 ? "waiting for someone to chat"
                 : run.Loop && run.Messages.Count > 0 ? run.Messages[run.Next] : "a random line",
         },
@@ -188,6 +196,13 @@ sealed partial class Bot(string dataDir)
 
     void Save() => settings.Save(file);
 
+    void ShareKeys()
+    {
+        if (settings.ClientId != "" || Others.FirstOrDefault(b => b.settings.ClientId != "") is not { } ready) return;
+        (settings.ClientId, settings.ClientSecret) = (ready.settings.ClientId, ready.settings.ClientSecret);
+        Save();
+    }
+
     void Note(string text)
     {
         log.Insert(0, new { time = DateTime.Now.ToString("T"), text });
@@ -202,6 +217,7 @@ sealed partial class Bot(string dataDir)
         Logout();
         (settings.ClientId, settings.ClientSecret) = (id, secret);
         Save();
+        foreach (var bot in Others) bot.ShareKeys();
     }
 
     void Logout()
@@ -224,7 +240,7 @@ sealed partial class Bot(string dataDir)
     // Kick sends the browser back to localhost, so the port is open only while a login is in progress.
     void BeginLogin()
     {
-        CancelLogin();
+        foreach (var bot in bots) bot.CancelLogin();
         problem = "";
         if (IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(l => l.Port == Port))
             throw new KickError(400, $"Another program is using port {Port}, which Kick login needs. Close it, log in, then you can open it again.");
@@ -244,7 +260,21 @@ sealed partial class Bot(string dataDir)
             ["state"] = state,
         }.Select(f => $"{f.Key}={Uri.EscapeDataString(f.Value)}"));
         _ = WaitForLogin(listener, state, verifier);
-        Process.Start(new ProcessStartInfo($"{Auth}/oauth/authorize?{query}") { UseShellExecute = true });
+        OpenLogin($"{Auth}/oauth/authorize?{query}");
+    }
+
+    void OpenLogin(string address)
+    {
+        if (Others.Any(b => b.me is not null))
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo("msedge", $"--inprivate \"{address}\"") { UseShellExecute = true });
+                return;
+            }
+            catch (System.ComponentModel.Win32Exception) { }
+        }
+        Process.Start(new ProcessStartInfo(address) { UseShellExecute = true });
     }
 
     static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
@@ -342,6 +372,8 @@ sealed partial class Bot(string dataDir)
     async Task LoadMe()
     {
         var name = First(await Kick("/public/v1/users"))?["name"]?.ToString() ?? throw new KickError(502, "Kick did not return your account.");
+        if (Others.Any(b => name.Equals(b.me?.Name, StringComparison.OrdinalIgnoreCase)))
+            throw new KickError(400, $"{name} is already used by your other bot. Log in with a different Kick account.");
         var own = First(await Kick("/public/v1/channels"));
         me = (name, Slug(own?["slug"]?.ToString() ?? name));
     }
@@ -512,7 +544,7 @@ sealed partial class Bot(string dataDir)
             r.Once.RemoveAt(0);
         }
         var single = r.Once.Count > 0;
-        var copy = single ? null : r.Chat?.Latest(me?.Name, r.Copied, r.SkipEmotes);
+        var copy = single ? null : r.Chat?.Latest(Names, r.Copied, r.SkipEmotes);
         if (!single && copy is null && r.Messages.Count == 0) return;
         var text = single ? Fill(r.Once[0], channel) : copy?.Text ?? Pick(r, channel);
         if (text is null)

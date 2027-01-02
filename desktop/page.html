@@ -7,6 +7,7 @@ header{position:sticky;top:0;z-index:1;display:flex;flex-wrap:wrap;align-items:c
 .status{flex:1 1 260px;min-width:0}#who{display:flex;align-items:center;gap:9px;font-size:17px;font-weight:600}
 #who::before{content:"";flex:none;width:9px;height:9px;border-radius:50%;background:#5d6861}.on #who::before{background:var(--green)}
 #upNext{color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bots{display:flex;gap:4px;padding:4px;background:var(--bg);border:1px solid var(--line);border-radius:10px}.bots button{display:flex;align-items:center;gap:8px;max-width:180px;padding:6px 14px;border-color:transparent;background:none;color:var(--dim)}.bots span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bots button:hover{color:var(--text)}.bots button[aria-pressed=true]{background:#2a312d;color:var(--text)}.bots button::before{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:#5d6861}.bots .running::before{background:var(--green)}
 .actions{display:flex;flex-wrap:wrap;gap:8px}
 button{padding:9px 16px;border:1px solid var(--line);border-radius:8px;background:#212724;color:inherit;font:inherit;font-weight:600;cursor:pointer}
 button:hover{background:#2a312d}.go{background:var(--green);border-color:var(--green);color:#0b1a04}.go:hover{background:#74ff43}
@@ -39,10 +40,10 @@ footer{display:flex;justify-content:flex-end;gap:8px;max-width:1160px;margin:aut
 @media(max-width:760px){main{grid-template-columns:1fr}}
 @media(min-width:1400px){main{grid-template-columns:minmax(0,3fr) minmax(0,3fr) minmax(0,2fr);flex:1}main,footer{width:100%;max-width:1800px}.left{display:contents}
 body,#form,section:has(#chat),section:has(#log),section:has(#messages),label:has(#messages){display:flex;flex-direction:column}body{min-height:100vh}#form,label:has(#messages),#messages{flex:1}#messages{resize:none}#chat{flex:1 0 340px;height:0}#log{flex:1 0 150px;height:0;max-height:none}.side:not(.left){grid-template-rows:auto auto 1fr}}</style>
-<header id="bar"><div class="status"><div id="who" role="status">Loading…</div><div id="upNext" hidden></div></div>
+<header id="bar"><div class="bots" id="bots" role="group" aria-label="Switch bot" hidden></div><div class="status"><div id="who" role="status">Loading…</div><div id="upNext" hidden></div></div>
 <div class="actions" id="actions" hidden><button class="go" id="start" form="form">Start</button><button type="button" id="stop">Stop</button><button type="button" id="hide">Minimize to background</button></div></header>
 <div id="error" role="alert"></div>
-<div class="welcome" id="welcome" hidden><h2>Connect your Kick account</h2><p>Messages are sent from your account.</p><p id="problem"></p><button type="button" class="go" id="login">Log in with Kick</button><p class="hint" id="waiting">Finish logging in in your browser.</p><button type="button" class="link" id="edit">Change client ID and secret</button></div>
+<div class="welcome" id="welcome" hidden><h2>Connect your Kick account</h2><p>Messages are sent from your account.</p><p id="problem"></p><button type="button" class="go" id="login">Log in with Kick</button><p class="hint" id="private" hidden>A private Edge window will open, so you can log in with a different Kick account.</p><p class="hint" id="waiting">Finish logging in in your browser.</p><button type="button" class="link" id="edit">Change client ID and secret</button></div>
 <form class="welcome" id="setup" hidden><h2>Set up your Kick app</h2><ol><li>Turn on 2FA in your Kick account, then open <a href="https://kick.com/settings/developer" target="_blank">Kick's developer settings</a> and create an app.</li>
 <li>Set its redirect URL to <code>%REDIRECT%</code></li><li>Under <b>Scopes requested</b>, tick only these 3:<ul class="ticks"><li>Read user information (including email address)</li><li>Read channel information</li><li>Write to chat feed</li></ul></li><li>Paste its client ID and secret here. They stay on this PC.</li></ol>
 <label>Client ID<input id="clientId" autocomplete="off" spellcheck="false" required></label><label>Client secret<input id="clientSecret" type="password" autocomplete="off" required></label><button class="go">Save</button> <button type="button" id="cancel" hidden>Cancel</button></form>
@@ -68,17 +69,20 @@ Welcome to {channel}'s chat!</textarea></label>
 <p class="hint">Your messages and settings are saved on this PC.</p></section>
 <section><h2>Activity</h2><ul id="log"></ul></section></div></main></form>
 <footer><button type="button" id="logout" hidden>Log out</button><button type="button" id="quit">Quit app</button></footer><script>
-const $=id=>document.getElementById(id),fields=["messages","copy","skipEmotes","once","order","min","max","limit"];let editing=false,shown="",channels="",added=[];
-function picked(){localStorage.setItem("channel",$("channel").value);$("remove").hidden=!added.includes($("channel").value)}
+const bot=localStorage.getItem("bot")==="2"?"2":"1",saved=k=>bot==="2"?"2:"+k:k;
+const $=id=>document.getElementById(id),fields=["messages","copy","skipEmotes","once","order","min","max","limit"];let tabs="",editing=false,shown="",channels="",added=[];
+function picked(){localStorage.setItem(saved("channel"),$("channel").value);$("remove").hidden=!added.includes($("channel").value)}
 const prop=k=>$(k).type==="checkbox"?"checked":"value";
-for(const k of fields){const v=localStorage.getItem(k),p=prop(k);if(v!==null)$(k)[p]=p==="checked"?v==="true":v;$(k).addEventListener("input",()=>localStorage.setItem(k,$(k)[p]))}
-async function post(path,body={}){try{const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});const j=await r.json();$("error").textContent=j.error||"";show(j.state);return j}catch{$("error").textContent="Something went wrong. Quit the app and open it again.";return{error:true}}}
-function show(s){if(!s)return;const r=s.run;const setup=!s.user&&(!s.ready||editing);$("setup").hidden=!setup;$("cancel").hidden=!s.ready;$("welcome").hidden=!!s.user||setup;$("problem").textContent=s.problem;$("waiting").hidden=!s.waiting;$("form").hidden=$("actions").hidden=$("logout").hidden=!s.user;$("bar").className=r?"on":"";
+for(const k of fields){const v=localStorage.getItem(saved(k)),p=prop(k);if(v!==null)$(k)[p]=p==="checked"?v==="true":v;$(k).addEventListener("input",()=>localStorage.setItem(saved(k),$(k)[p]))}
+async function post(path,body={}){try{const r=await fetch("/"+bot+path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});const j=await r.json();$("error").textContent=j.error||"";show(j.state);return j}catch{$("error").textContent="Something went wrong. Quit the app and open it again.";return{error:true}}}
+function show(s){if(!s)return;const r=s.run;const setup=!s.user&&(!s.ready||editing);$("setup").hidden=!setup;$("cancel").hidden=!s.ready;$("welcome").hidden=!!s.user||setup;$("problem").textContent=s.problem;$("waiting").hidden=!s.waiting;$("private").hidden=!s.privately;showBots(s.bots);$("form").hidden=$("actions").hidden=$("logout").hidden=!s.user;$("bar").className=r?"on":"";
 $("who").textContent=!s.user?s.ready?"Not logged in":"Not set up yet":r?"Running in "+r.channel+"'s chat: "+r.sent+(r.limit?" of "+r.limit:"")+" sent, next in "+s.next+"s":"Stopped. Ready to chat as "+s.user;
 $("upNext").hidden=$("insertButton").disabled=!r;$("upNext").textContent=r?"Next: "+r.upNext:"";$("nextText").placeholder=r?"Goes out next, one time only":"Press Start first";
 $("start").textContent=r?"Apply changes":"Start";$("stop").disabled=!r;
-added=s.added;if(s.channels.join()!==channels){channels=s.channels.join();const was=localStorage.getItem("channel");$("channel").replaceChildren(...s.channels.map(c=>new Option(c,c)));if(s.channels.includes(was))$("channel").value=was;$("remove").hidden=!added.includes($("channel").value)}
+added=s.added;if(s.channels.join()!==channels){channels=s.channels.join();const was=localStorage.getItem(saved("channel"));$("channel").replaceChildren(...s.channels.map(c=>new Option(c,c)));if(s.channels.includes(was))$("channel").value=was;$("remove").hidden=!added.includes($("channel").value)}
 const now=JSON.stringify(s.log);if(now!==shown){shown=now;$("log").replaceChildren(...s.log.map(l=>{const li=document.createElement("li"),t=document.createElement("time"),d=document.createElement("span");t.textContent=l.time;d.textContent=l.text;li.append(t,d);return li}))}showChat(s.chat)}
+function showBots(list){const now=JSON.stringify(list);if(now===tabs)return;tabs=now;$("bots").hidden=!list.some(b=>b.name);const held=$("bots").contains(document.activeElement);
+$("bots").replaceChildren(...list.map((b,i)=>{const e=document.createElement("button"),n=String(i+1);e.type="button";e.className=b.running?"running":"";e.ariaPressed=n===bot;e.title=(b.name||"Bot "+n)+(b.running?", running":", stopped");add("span",e,b.name||"Bot "+n);e.onclick=()=>{if(n!==bot){localStorage.setItem("bot",n);location.reload()}};return e}));if(held)$("bots").children[bot-1].focus()}
 function add(tag,parent,text){const e=document.createElement(tag);e.textContent=text;parent.append(e);return e}
 function chatLine(m){const li=document.createElement("li");li.dataset.id=m.id;if(m.replyTo)add("small",li,"Replying to "+m.replyTo);add("time",li,m.time);const name=add("b",li,m.user);if(CSS.supports("color",m.color))name.style.color=`color-mix(in srgb,${m.color} 75%,white)`;li.append(": ");
 m.text.split(/(\[emote:\d+:[^\]]*\])/).forEach(p=>{const e=/^\[emote:(\d+):([^\]]*)\]$/.exec(p);if(!e)return li.append(p);const i=add("img",li,"");i.alt=i.title=e[2];i.src="https://files.kick.com/emotes/"+e[1]+"/fullsize"});return li}
@@ -93,4 +97,4 @@ $("login").onclick=()=>post("/login");$("edit").onclick=()=>{editing=true;$("wel
 $("cancel").onclick=()=>{editing=false;$("setup").reset();$("setup").hidden=true;$("welcome").hidden=false};
 $("setup").onsubmit=e=>{e.preventDefault();editing=false;post("/setup",{id:$("clientId").value,secret:$("clientSecret").value});$("setup").reset()};
 for(const k of["hide","quit"])$(k).onclick=()=>window.chrome.webview.postMessage(k);
-async function poll(){try{show(await(await fetch("/state",{method:"POST",body:JSON.stringify({channel:$("channel").value})})).json())}catch{}setTimeout(poll,1000)}poll()</script></html>
+async function poll(){try{show(await(await fetch("/"+bot+"/state",{method:"POST",body:JSON.stringify({channel:$("channel").value})})).json())}catch{}setTimeout(poll,1000)}poll()</script></html>
