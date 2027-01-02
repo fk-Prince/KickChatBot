@@ -23,7 +23,9 @@ Minimizing or closing the window keeps the app running next to the clock. Use **
 
 The **Stream** panel plays the channel picked under **Send to**, using Kick's own embedded player. The volume starts at 0. Drag the slider or type a percentage, and **Mute** and **Unmute** switch the sound off and back to where it was. **Hide stream** turns the stream off. The app remembers both.
 
-The stream stops while the app is minimized or closed to the clock area, and starts again when you open the window. Sending carries on either way.
+Each bot has its own stream. Both keep playing when you switch between the bots, and you hear only the one you are looking at. If both bots are on the same channel, it plays once. Two streams use about twice the internet data, so hide the one you don't need.
+
+Streams stop while the app is minimized or closed to the clock area, and start again when you open the window. Sending carries on either way.
 
 ## Run with the stream
 

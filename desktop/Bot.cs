@@ -170,7 +170,7 @@ sealed partial class Bot(string dataDir, List<Bot> bots)
 
     object State() => new
     {
-        bots = bots.Select(b => new { name = b.me?.Name, running = b.run is not null }),
+        bots = bots.Select(b => new { name = b.me?.Name, running = b.run is not null, channels = b.me is null ? [] : b.Allowed() }),
         privately = Others.Any(b => b.me is not null),
         ready = settings.ClientId != "" && settings.ClientSecret != "",
         waiting = login is not null,
