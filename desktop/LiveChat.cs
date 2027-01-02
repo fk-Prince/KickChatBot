@@ -8,8 +8,6 @@ using System.Text.RegularExpressions;
 
 sealed record ChatLine(int Number, string Id, string User, string Color, string Text, string ReplyTo, string Time);
 
-// Reads a channel's public chat from the feed Kick's own website uses, which needs no login.
-// Kick doesn't document it, so it can change. Runs on the UI thread, like Bot.
 sealed partial class LiveChat(HttpClient http, string socketUrl = "wss://ws-{0}.pusher.com")
 {
     const int Keep = 200;
@@ -41,12 +39,10 @@ sealed partial class LiveChat(HttpClient http, string socketUrl = "wss://ws-{0}.
         _ = Run(slug, stop.Token);
     }
 
-    // The newest message worth repeating that arrived after the given one. Leaves out your own messages, chat bots, commands and links.
     public ChatLine? Latest(string? me, int after, bool skipEmotes) => lines.LastOrDefault(l =>
         l.Number > after && l.Text.Trim() is { Length: > 0 } text && !text.StartsWith('!') && !Link().IsMatch(text) && !(skipEmotes && OnlyEmotes(text))
         && !new[] { me, "KickBot", "BotRix" }.Contains(l.User, StringComparer.OrdinalIgnoreCase));
 
-    // Kick emotes arrive as [emote:123:name]. Emoji count as emotes too.
     static bool OnlyEmotes(string text) => Emote().Replace(text, "").EnumerateRunes().All(r => Rune.GetUnicodeCategory(r)
         is UnicodeCategory.OtherSymbol or UnicodeCategory.ModifierSymbol or UnicodeCategory.NonSpacingMark or UnicodeCategory.Format or UnicodeCategory.SpaceSeparator);
 
@@ -95,7 +91,6 @@ sealed partial class LiveChat(HttpClient http, string socketUrl = "wss://ws-{0}.
 
     async Task Read(string id, string room, Action connected, CancellationToken cancel)
     {
-        // Kick picks the address, so ask again on every connection.
         var body = JsonSerializer.Serialize(new { client = new { id = client, type = "web" }, capabilities = new { accepted_providers = new[] { new { provider = "pusher" } } } });
         var answer = await Ask(new(HttpMethod.Post, $"https://web.kick.com/api/v1/realtime/channels/{id}/chat/connection") { Content = new StringContent(body, Encoding.UTF8, "application/json") }, cancel);
         var login = (answer?["data"]?["connections"] as JsonArray)?.FirstOrDefault(c => c?["provider"]?.ToString() == "pusher")?["credentials"];
@@ -103,7 +98,6 @@ sealed partial class LiveChat(HttpClient http, string socketUrl = "wss://ws-{0}.
             throw new KickError(502, "Kick changed how live chat works.");
 
         using var socket = new ClientWebSocket();
-        // Notices a dead connection, such as after the PC sleeps.
         socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(30);
         socket.Options.KeepAliveTimeout = TimeSpan.FromSeconds(20);
         using (var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel))
@@ -125,7 +119,6 @@ sealed partial class LiveChat(HttpClient http, string socketUrl = "wss://ws-{0}.
                 if (part.MessageType == WebSocketMessageType.Close) return;
                 message.Write(buffer, 0, part.Count);
             } while (!part.EndOfMessage);
-            // Another channel may have been picked while this message was arriving.
             cancel.ThrowIfCancellationRequested();
 
             var json = Parse(Encoding.UTF8.GetString(message.GetBuffer(), 0, (int)message.Length));

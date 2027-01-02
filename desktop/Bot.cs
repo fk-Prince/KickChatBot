@@ -52,7 +52,6 @@ sealed class Run
     public required List<string> Once { get; init; }
     public required List<string> Messages { get; init; }
     public required bool Loop { get; init; }
-    // Set when the run repeats what other people type.
     public LiveChat? Chat { get; init; }
     public bool SkipEmotes { get; init; }
     public int Copied { get; set; }
@@ -75,7 +74,6 @@ sealed partial class Bot(string dataDir)
     readonly string file = Path.Combine(dataDir, "settings.dat");
     readonly Settings settings = Settings.Load(Path.Combine(dataDir, "settings.dat"));
     readonly HttpClient http = new() { Timeout = TimeSpan.FromSeconds(15) };
-    // Separate from the client above, which carries the Kick login.
     static readonly HttpClient chatHttp = new() { Timeout = TimeSpan.FromSeconds(15) };
     LiveChat chat = new(chatHttp);
     readonly List<object> log = [];
@@ -141,12 +139,10 @@ sealed partial class Bot(string dataDir)
         run = null;
     }
 
-    // The page sends the channel it has picked each time it asks for the state.
     void Show(string slug)
     {
         if (me is null || !Allowed().Contains(slug)) slug = "";
         if (slug == chat.Channel) return;
-        // A run that copies chat keeps its connection while you look at another channel.
         if (run?.Chat == chat) chat = new(chatHttp);
         else if (run?.Chat is { } copying && copying.Channel == slug)
         {
@@ -456,7 +452,6 @@ sealed partial class Bot(string dataDir)
         var once = Lines(Text(input, "once"));
         var copy = Text(input, "copy") == "true";
         if (messages.Count == 0 && once.Count == 0 && !copy) throw new KickError(400, "Write at least one message.");
-        // Applying changes shouldn't repeat a message that was already copied.
         var copied = run?.Chat is { } before && before.Channel == channel ? run.Copied : 0;
         if (copy && run?.Chat?.Channel == channel) Show(channel);
         Stop("settings changed");
