@@ -31,6 +31,7 @@ textarea{resize:vertical}.insert{display:flex;gap:8px;align-items:end;margin-bot
 details{margin-bottom:14px}summary{cursor:pointer;font-weight:600;margin-bottom:10px}.check{display:flex;gap:10px;align-items:center;font-weight:400}.check input{width:auto;margin:0}.sub{margin-left:28px}label:has(#copy:not(:checked))+.sub{opacity:.5}
 .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 #log{list-style:none;margin:0;padding:0;max-height:300px;overflow:auto;font-size:13px}#log li{display:grid;grid-template-columns:auto 1fr;gap:10px;padding:7px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}#log li:first-child{border:0}#log time{color:var(--dim)}#log:empty::after{content:"Nothing sent yet.";color:var(--dim)}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}.bar h2{margin:0}.bar button{padding:5px 12px;font-size:13px}.sound{display:flex;align-items:center;gap:12px}#volume{width:110px;height:20px;margin:0;padding:0;border:0;accent-color:var(--green);cursor:pointer}#volume:focus-visible{outline:1px solid var(--text);outline-offset:2px}#player{flex:none;aspect-ratio:16/9;margin-bottom:18px;border-radius:8px;overflow:hidden;background:#000}#player iframe{display:block;width:100%;height:100%;border:0}
 #chatStatus{float:right;color:var(--dim);font-size:13px;font-weight:400}#chatStatus.live{color:var(--green)}
 #chat{list-style:none;margin:0;padding:0;height:340px;overflow:auto;overflow-wrap:anywhere}#chat li{padding:3px 0}#chat time{margin-right:8px;color:var(--dim);font-size:13px}#chat small{display:block;color:var(--dim);font-size:13px}#chat b{color:var(--green)}#chat img{height:24px;vertical-align:middle}#chat:empty::after{content:"New messages show up here.";color:var(--dim)}
 footer{display:flex;justify-content:flex-end;gap:8px;max-width:1160px;margin:auto;padding:0 24px 24px}
@@ -57,7 +58,7 @@ Welcome to {channel}'s chat!</textarea></label>
 <div class="insert"><label>Insert a message<input id="nextText" form="insert" autocomplete="off" required></label><button id="insertButton" form="insert">Send next</button></div>
 <label>Send once at the start (optional)<textarea id="once" rows="2"></textarea></label>
 <p class="hint">You can use {channel} {title} {game} {viewers} {uptime} {time}. Copying skips commands, links and bots, and uses your list when nobody new has typed.</p></section>
-<section><h2>Live chat<span id="chatStatus" role="status"></span></h2><ul id="chat" tabindex="0" aria-label="Live chat messages"></ul></section></div>
+<section><div class="bar"><h2>Stream</h2><div class="sound"><button type="button" id="mute"></button><input id="volume" type="range" min="0" max="100" aria-label="Stream volume"><button type="button" id="watch"></button></div></div><div id="player" hidden></div><h2>Live chat<span id="chatStatus" role="status"></span></h2><ul id="chat" tabindex="0" aria-label="Live chat messages"></ul></section></div>
 <div class="side"><section><h2>Channel</h2>
 <div class="insert"><label>Send to<select id="channel"></select></label><button type="button" id="remove" hidden>Remove</button></div>
 <details><summary>Add a channel</summary><label>Channel name or kick.com link<input id="newChannel" form="add" autocomplete="off" required></label>
@@ -66,21 +67,27 @@ Welcome to {channel}'s chat!</textarea></label>
 <section><h2>Timing</h2>
 <div class="row"><label>Shortest wait (s)<input id="min" type="number" min="%MIN%" value="60"></label><label>Longest wait (s)<input id="max" type="number" min="%MIN%" value="120"></label></div>
 <div class="row"><label>Order<select id="order"><option value="loop">In order</option><option value="random">Random</option></select></label><label>Stop after<input id="limit" type="number" min="1" placeholder="No limit"></label></div>
-<p class="hint">Your messages and settings are saved on this PC.</p></section>
+<label class="check"><input id="auto" type="checkbox">Run only while the stream is live</label>
+<p class="hint">Starts on its own when the channel under Send to goes live and stops when the stream ends. Keep the app open or minimized. Your messages and settings are saved on this PC.</p></section>
 <section><h2>Activity</h2><ul id="log"></ul></section></div></main></form>
 <footer><button type="button" id="logout" hidden>Log out</button><button type="button" id="quit">Quit app</button></footer><script>
 const bot=localStorage.getItem("bot")==="2"?"2":"1",saved=k=>bot==="2"?"2:"+k:k;
-const $=id=>document.getElementById(id),fields=["messages","copy","skipEmotes","once","order","min","max","limit"];let tabs="",editing=false,shown="",channels="",added=[];
-function picked(){localStorage.setItem(saved("channel"),$("channel").value);$("remove").hidden=!added.includes($("channel").value)}
+const $=id=>document.getElementById(id),fields=["messages","copy","skipEmotes","once","order","min","max","limit"];let away=false,synced=false,tabs="",editing=false,shown="",channels="",added=[];
+function picked(){localStorage.setItem(saved("channel"),$("channel").value);$("remove").hidden=!added.includes($("channel").value);showPlayer();sync()}
+const choices=()=>Object.fromEntries(["channel",...fields].map(k=>[k,$(k)[prop(k)]]));function sync(){if($("auto").checked)post("/auto",{on:true,...choices()})}
+function showPlayer(){const on=localStorage.getItem("player")!=="off",slug=on&&!away?$("channel").value:"",box=$("player");$("watch").textContent=on?"Hide stream":"Show stream";box.hidden=$("mute").hidden=$("volume").hidden=!on;if((box.dataset.slug||"")===slug)return;box.dataset.slug=slug;box.replaceChildren();if(!slug)return;
+const f=add("iframe",box,"");f.title=slug+"'s stream";f.allow="autoplay; fullscreen; encrypted-media; picture-in-picture";f.src="https://player.kick.com/"+encodeURIComponent(slug)+"?autoplay=true&muted=true";f.onload=setVolume}
+function setVolume(){const v=Number($("volume").value);$("mute").textContent=v?"Mute":"Unmute";$("volume").title=v+"%";localStorage.setItem("volume",v);if(v)localStorage.setItem("loud",v);document.querySelector("#player iframe")?.contentWindow.postMessage({volume:v/100},"https://player.kick.com")}
+$("volume").value=localStorage.getItem("volume")||0;$("volume").oninput=setVolume;$("mute").onclick=()=>{$("volume").value=Number($("volume").value)?0:localStorage.getItem("loud")||50;setVolume()};setVolume();
 const prop=k=>$(k).type==="checkbox"?"checked":"value";
-for(const k of fields){const v=localStorage.getItem(saved(k)),p=prop(k);if(v!==null)$(k)[p]=p==="checked"?v==="true":v;$(k).addEventListener("input",()=>localStorage.setItem(saved(k),$(k)[p]))}
+for(const k of fields){const v=localStorage.getItem(saved(k)),p=prop(k);if(v!==null)$(k)[p]=p==="checked"?v==="true":v;$(k).addEventListener("input",()=>localStorage.setItem(saved(k),$(k)[p]));$(k).addEventListener("change",sync)}
 async function post(path,body={}){try{const r=await fetch("/"+bot+path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});const j=await r.json();$("error").textContent=j.error||"";show(j.state);return j}catch{$("error").textContent="Something went wrong. Quit the app and open it again.";return{error:true}}}
 function show(s){if(!s)return;const r=s.run;const setup=!s.user&&(!s.ready||editing);$("setup").hidden=!setup;$("cancel").hidden=!s.ready;$("welcome").hidden=!!s.user||setup;$("problem").textContent=s.problem;$("waiting").hidden=!s.waiting;$("private").hidden=!s.privately;showBots(s.bots);$("form").hidden=$("actions").hidden=$("logout").hidden=!s.user;$("bar").className=r?"on":"";
-$("who").textContent=!s.user?s.ready?"Not logged in":"Not set up yet":r?"Running in "+r.channel+"'s chat: "+r.sent+(r.limit?" of "+r.limit:"")+" sent, next in "+s.next+"s":"Stopped. Ready to chat as "+s.user;
+$("who").textContent=!s.user?s.ready?"Not logged in":"Not set up yet":r?"Running in "+r.channel+"'s chat: "+r.sent+(r.limit?" of "+r.limit:"")+" sent, next in "+s.next+"s":s.auto?s.auto.done?"Stopped until "+s.auto.channel+"'s next stream":"Waiting for "+s.auto.channel+" to go live":"Stopped. Ready to chat as "+s.user;$("auto").checked=!!s.auto;
 $("upNext").hidden=$("insertButton").disabled=!r;$("upNext").textContent=r?"Next: "+r.upNext:"";$("nextText").placeholder=r?"Goes out next, one time only":"Press Start first";
 $("start").textContent=r?"Apply changes":"Start";$("stop").disabled=!r;
 added=s.added;if(s.channels.join()!==channels){channels=s.channels.join();const was=localStorage.getItem(saved("channel"));$("channel").replaceChildren(...s.channels.map(c=>new Option(c,c)));if(s.channels.includes(was))$("channel").value=was;$("remove").hidden=!added.includes($("channel").value)}
-const now=JSON.stringify(s.log);if(now!==shown){shown=now;$("log").replaceChildren(...s.log.map(l=>{const li=document.createElement("li"),t=document.createElement("time"),d=document.createElement("span");t.textContent=l.time;d.textContent=l.text;li.append(t,d);return li}))}showChat(s.chat)}
+const now=JSON.stringify(s.log);if(now!==shown){shown=now;$("log").replaceChildren(...s.log.map(l=>{const li=document.createElement("li"),t=document.createElement("time"),d=document.createElement("span");t.textContent=l.time;d.textContent=l.text;li.append(t,d);return li}))}showPlayer();showChat(s.chat);if(s.auto&&!synced){synced=true;sync()}}
 function showBots(list){const now=JSON.stringify(list);if(now===tabs)return;tabs=now;$("bots").hidden=!list.some(b=>b.name);const held=$("bots").contains(document.activeElement);
 $("bots").replaceChildren(...list.map((b,i)=>{const e=document.createElement("button"),n=String(i+1);e.type="button";e.className=b.running?"running":"";e.ariaPressed=n===bot;e.title=(b.name||"Bot "+n)+(b.running?", running":", stopped");add("span",e,b.name||"Bot "+n);e.onclick=()=>{if(n!==bot){localStorage.setItem("bot",n);location.reload()}};return e}));if(held)$("bots").children[bot-1].focus()}
 function add(tag,parent,text){const e=document.createElement(tag);e.textContent=text;parent.append(e);return e}
@@ -88,8 +95,9 @@ function chatLine(m){const li=document.createElement("li");li.dataset.id=m.id;if
 m.text.split(/(\[emote:\d+:[^\]]*\])/).forEach(p=>{const e=/^\[emote:(\d+):([^\]]*)\]$/.exec(p);if(!e)return li.append(p);const i=add("img",li,"");i.alt=i.title=e[2];i.src="https://files.kick.com/emotes/"+e[1]+"/fullsize"});return li}
 function showChat(c){$("chatStatus").textContent=c.status;$("chatStatus").className=c.status==="Connected"?"live":"";const box=$("chat"),follow=box.scrollHeight-box.scrollTop-box.clientHeight<40,keep=new Set(c.lines.map(m=>m.id)),have=new Set();
 for(const li of[...box.children])keep.has(li.dataset.id)?have.add(li.dataset.id):li.remove();for(const m of c.lines)if(!have.has(m.id))box.append(chatLine(m));if(follow)box.scrollTop=box.scrollHeight}
-$("form").onsubmit=e=>{e.preventDefault();post("/start",Object.fromEntries(["channel",...fields].map(k=>[k,$(k)[prop(k)]])))};
-$("channel").onchange=picked;$("remove").onclick=()=>post("/channels/remove",{channel:$("channel").value});
+$("form").onsubmit=e=>{e.preventDefault();post("/start",choices())};
+$("channel").onchange=picked;$("auto").onchange=()=>post("/auto",{on:$("auto").checked,...choices()});$("watch").onclick=()=>{localStorage.setItem("player",$("player").hidden?"on":"off");showPlayer()};
+window.chrome.webview.addEventListener("message",e=>{away=e.data==="away";showPlayer()});$("remove").onclick=()=>post("/channels/remove",{channel:$("channel").value});
 $("add").onsubmit=async e=>{e.preventDefault();const j=await post("/channels/add",{channel:$("newChannel").value,agreed:$("agreed").checked});if(j.channel){$("add").reset();$("channel").value=j.channel;picked()}};
 $("insert").onsubmit=async e=>{e.preventDefault();const j=await post("/next",{text:$("nextText").value});if(!j.error)$("insert").reset()};
 $("stop").onclick=()=>post("/stop");$("logout").onclick=()=>post("/logout");

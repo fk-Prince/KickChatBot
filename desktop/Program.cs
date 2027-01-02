@@ -26,12 +26,25 @@ sealed class MainForm : Form
     // It matches the old server's address so messages saved by earlier versions still load.
     const string Origin = "http://localhost:3000";
 
+    const string PlayerVolume = """
+        if (location.origin === "https://player.kick.com") {
+            let volume = 0;
+            const apply = () => document.querySelectorAll("video").forEach(v => {
+                if (Math.abs(v.volume - volume) > 0.001) v.volume = volume;
+                if (v.muted !== !volume) v.muted = !volume;
+            });
+            addEventListener("message", e => { if (e.origin === "http://localhost:3000" && typeof e.data?.volume === "number") { volume = e.data.volume; apply(); } });
+            for (const name of ["loadedmetadata", "playing", "volumechange"]) addEventListener(name, apply, true);
+        }
+        """;
+
     readonly string data;
     readonly List<Bot> bots = [];
     readonly WebView2 view = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(14, 17, 16) };
     readonly NotifyIcon tray = new() { Text = "Kick Auto Chat", Visible = true };
     readonly LoadingDots loading = new() { Dock = DockStyle.Fill };
     FormWindowState size = FormWindowState.Maximized;
+    FormWindowState beforeFullScreen;
     bool quitting;
 
     public MainForm(string data, EventWaitHandle show)
@@ -72,7 +85,7 @@ sealed class MainForm : Form
         base.OnLoad(e);
         try
         {
-            await view.EnsureCoreWebView2Async(await CoreWebView2Environment.CreateAsync(null, data));
+            await view.EnsureCoreWebView2Async(await CoreWebView2Environment.CreateAsync(null, data, new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required")));
             var core = view.CoreWebView2;
             core.Settings.AreDevToolsEnabled = false;
             core.AddWebResourceRequestedFilter(Origin + "/*", CoreWebView2WebResourceContext.All);
@@ -88,8 +101,10 @@ sealed class MainForm : Form
                 if (a.TryGetWebMessageAsString() == "quit") Quit();
                 else Hide();
             };
+            core.ContainsFullScreenElementChanged += (_, _) => FullScreen(core.ContainsFullScreenElement);
             core.NavigationCompleted += (_, _) => loading.Dispose();
             foreach (var bot in bots) await bot.Load();
+            await core.AddScriptToExecuteOnDocumentCreatedAsync(PlayerVolume);
             core.Navigate(Origin + "/");
         }
         catch (WebView2RuntimeNotFoundException)
@@ -150,6 +165,28 @@ sealed class MainForm : Form
         base.OnResize(e);
         if (WindowState == FormWindowState.Minimized) Hide();
         else if (Visible) size = WindowState;
+    }
+
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        if (!quitting) view.CoreWebView2?.PostWebMessageAsString(Visible ? "back" : "away");
+    }
+
+    void FullScreen(bool on)
+    {
+        if (on)
+        {
+            beforeFullScreen = WindowState;
+            WindowState = FormWindowState.Normal;
+            FormBorderStyle = FormBorderStyle.None;
+            WindowState = FormWindowState.Maximized;
+        }
+        else
+        {
+            FormBorderStyle = FormBorderStyle.Sizable;
+            WindowState = size = beforeFullScreen;
+        }
     }
 
     void Restore()

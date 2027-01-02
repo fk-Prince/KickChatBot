@@ -22,6 +22,7 @@ sealed class Settings
     public string ClientSecret { get; set; } = "";
     public Tokens? Tokens { get; set; }
     public List<string> Channels { get; set; } = [];
+    public JsonObject? Auto { get; set; }
 
     // Encrypted for this Windows user, because it holds the Kick login and client secret.
     public static Settings Load(string file)
@@ -52,7 +53,8 @@ sealed class Run
     public required List<string> Once { get; init; }
     public required List<string> Messages { get; init; }
     public required bool Loop { get; init; }
-    public LiveChat? Chat { get; init; }
+    public LiveChat? Chat { get; set; }
+    public bool Auto { get; set; }
     public bool SkipEmotes { get; init; }
     public int Copied { get; set; }
     public int Next { get; set; }
@@ -83,11 +85,14 @@ sealed partial class Bot(string dataDir, List<Bot> bots)
     DateTime nextAt;
     HttpListener? login;
     Task? refreshing;
-    string problem = "";
+    string problem = "", autoProblem = "";
+    readonly System.Windows.Forms.Timer liveCheck = new() { Interval = 30_000 };
+    bool checking, autoDone;
 
     public event Action? LoggedIn;
 
     IEnumerable<Bot> Others => bots.Where(b => b != this);
+    string AutoChannel => settings.Auto is { } auto ? Slug(Text(auto, "channel")) : "";
     IEnumerable<string?> Names => bots.Select(b => b.me?.Name);
 
     public static string Page()
@@ -102,9 +107,12 @@ sealed partial class Bot(string dataDir, List<Bot> bots)
     public async Task Load()
     {
         ShareKeys();
+        liveCheck.Tick += (_, _) => _ = CheckLive();
+        liveCheck.Start();
         if (settings.Tokens is null) return;
         try { await LoadMe(); }
         catch (Exception e) { problem = $"Please log in again. {Explain(e)}"; }
+        _ = CheckLive();
     }
 
     public async Task<(int Status, object Body)> Handle(string route, string body)
@@ -121,6 +129,7 @@ sealed partial class Bot(string dataDir, List<Bot> bots)
                 case "POST /setup": Setup(input); break;
                 case "POST /login": BeginLogin(); break;
                 case "POST /start": await Start(input); break;
+                case "POST /auto": SetAuto(input); break;
                 case "POST /stop": Stop("you pressed Stop"); break;
                 case "POST /next": SendNext(input); break;
                 case "POST /channels/add": channel = await AddChannel(input); break;
@@ -141,6 +150,7 @@ sealed partial class Bot(string dataDir, List<Bot> bots)
         timer?.Cancel();
         timer = null;
         if (run is not null) Note($"Stopped: {reason}");
+        if (run?.Channel == AutoChannel) autoDone = true;
         if (run?.Chat != chat) run?.Chat?.Watch("");
         run = null;
     }
@@ -168,6 +178,7 @@ sealed partial class Bot(string dataDir, List<Bot> bots)
         user = settings.Tokens is null ? null : me?.Name,
         channels = Allowed(),
         added = settings.Channels,
+        auto = settings.Auto is null ? null : new { channel = AutoChannel, done = autoDone },
         run = run is null ? null : new
         {
             channel = run.Channel,
@@ -228,6 +239,7 @@ sealed partial class Bot(string dataDir, List<Bot> bots)
         me = null;
         chat.Watch("");
         settings.Tokens = null;
+        settings.Auto = null;
         Save();
     }
 
@@ -404,6 +416,7 @@ sealed partial class Bot(string dataDir, List<Bot> bots)
         var slug = Slug(Text(input, "channel"));
         if (!settings.Channels.Contains(slug)) throw new KickError(400, "Only channels you added can be removed.");
         if (run?.Channel == slug) Stop("channel removed");
+        if (AutoChannel == slug) settings.Auto = null;
         settings.Channels.Remove(slug);
         Save();
         Note($"Removed channel {slug}.");
@@ -467,9 +480,8 @@ sealed partial class Bot(string dataDir, List<Bot> bots)
         return from.Count > 0 ? from[Random.Shared.Next(from.Count)] : null;
     }
 
-    async Task Start(JsonObject input)
+    Run Plan(JsonObject input)
     {
-        if (me is null) await LoadMe();
         var channel = Slug(Text(input, "channel"));
         if (!Allowed().Contains(channel)) throw new KickError(400, "Add that channel first.");
         static double Number(string s) => double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var n) ? n : double.NaN;
@@ -484,14 +496,81 @@ sealed partial class Bot(string dataDir, List<Bot> bots)
         var once = Lines(Text(input, "once"));
         var copy = Text(input, "copy") == "true";
         if (messages.Count == 0 && once.Count == 0 && !copy) throw new KickError(400, "Write at least one message.");
-        var copied = run?.Chat is { } before && before.Channel == channel ? run.Copied : 0;
+        return new() { Channel = channel, Min = min, Max = max, Limit = limit, Once = once, Messages = messages, Loop = Text(input, "order") != "random", SkipEmotes = Text(input, "skipEmotes") == "true" };
+    }
+
+    async Task Start(JsonObject input, bool auto = false)
+    {
+        if (me is null) await LoadMe();
+        var plan = Plan(input);
+        var channel = plan.Channel;
+        var copy = Text(input, "copy") == "true";
+        plan.Auto = auto || (run is { Auto: true } && run.Channel == channel);
+        plan.Copied = run?.Chat is { } before && before.Channel == channel ? run.Copied : 0;
         if (copy && run?.Chat?.Channel == channel) Show(channel);
         Stop("settings changed");
         if (copy) Show(channel);
-        run = new() { Channel = channel, Min = min, Max = max, Limit = limit, Once = once, Messages = messages, Loop = Text(input, "order") != "random", Chat = copy ? chat : null, SkipEmotes = Text(input, "skipEmotes") == "true", Copied = copied };
-        Note($"Started in {channel}, {(double.IsInfinity(limit) ? "no message limit" : $"up to {limit} messages")}.");
+        if (copy) plan.Chat = chat;
+        run = plan;
+        Note($"Started in {channel}{(auto ? " because the stream is live" : "")}, {(double.IsInfinity(plan.Limit) ? "no message limit" : $"up to {plan.Limit} messages")}.");
         timer = new();
         _ = Loop(run, timer.Token);
+    }
+
+    void SetAuto(JsonObject input)
+    {
+        if (Text(input, "on") != "true")
+        {
+            settings.Auto = null;
+            if (run is not null) run.Auto = false;
+            Save();
+            return;
+        }
+        var channel = Plan(input).Channel;
+        var changed = channel != AutoChannel;
+        settings.Auto = input;
+        Save();
+        if (!changed) return;
+        autoDone = false;
+        autoProblem = "";
+        _ = CheckLive();
+    }
+
+    async Task CheckLive()
+    {
+        if (checking || settings.Auto is null || settings.Tokens is null) return;
+        checking = true;
+        var was = run;
+        var slug = was is { Auto: true } ? was.Channel : AutoChannel;
+        try
+        {
+            if (me is null) await LoadMe();
+            var live = ((await GetChannel(slug))["stream"] as JsonObject)?["is_live"]?.ToString() == "true";
+            autoProblem = "";
+            if (settings.Auto is null || run != was) return;
+            if (!live)
+            {
+                if (was is { Auto: true }) Stop("the stream ended");
+                if (slug == AutoChannel) autoDone = false;
+            }
+            else if (slug == AutoChannel && was is null && !autoDone)
+            {
+                await Start(settings.Auto, true);
+                autoDone = true;
+            }
+            else if (slug == AutoChannel && was?.Channel == slug)
+            {
+                was.Auto = true;
+                autoDone = true;
+            }
+        }
+        catch (Exception e)
+        {
+            var text = Explain(e);
+            if (text != autoProblem) Note($"Couldn't check if {slug} is live, will try again: {text}");
+            autoProblem = text;
+        }
+        finally { checking = false; }
     }
 
     async Task Loop(Run r, CancellationToken cancel)

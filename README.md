@@ -1,8 +1,8 @@
 # Kick Auto Chat
 
-A Windows app that posts messages on a timer from your own Kick account and shows the channel's live chat. It is one file, `KickAutoChat.exe`, with nothing else to install on Windows 10 or 11 (64-bit). If the PC is missing Microsoft's WebView2 component, the app offers its download page.
+A Windows app that posts messages on a timer from your own Kick account and shows the channel's stream and live chat. It is one file, `KickAutoChat.exe`, with nothing else to install on Windows 10 or 11 (64-bit). If the PC is missing Microsoft's WebView2 component, the app offers its download page.
 
-![Kick Auto Chat window with two bots to switch between, a message list, live chat, channel and timing](docs/screenshot.png)
+![Kick Auto Chat window with two bots to switch between, a message list, the stream with a volume slider, live chat, channel and timing](docs/screenshot.png)
 
 ## Setup
 
@@ -18,6 +18,21 @@ A Windows app that posts messages on a timer from your own Kick account and show
 Login opens your browser and uses port 3000 until it finishes. If another program is using that port, the app tells you.
 
 Minimizing or closing the window keeps the app running next to the clock. Use **Quit app** to shut it down.
+
+## Stream
+
+The **Stream** panel plays the channel picked under **Send to**, using Kick's own embedded player. The volume slider starts at 0, and **Mute** and **Unmute** switch the sound off and back to where it was. **Hide stream** turns the stream off. The app remembers both.
+
+The stream stops while the app is minimized or closed to the clock area, and starts again when you open the window. Sending carries on either way.
+
+## Run with the stream
+
+Under **Timing**, tick **Run only while the stream is live** and the bot starts on its own when the channel under **Send to** goes live, then stops when the stream ends. It checks every 30 seconds, so Start and Stop can lag a little.
+
+- The app has to be open or minimized. The setting is remembered, and each bot has its own.
+- If you press **Stop**, or **Stop after** is reached, it stays stopped until the next stream.
+- Picking another channel under **Send to** makes it wait for that channel instead. If the bot is already running, it finishes the current stream first.
+- Changes to your messages and timing are used the next time it starts. Click **Apply changes** to use them right away.
 
 ## Live chat
 
@@ -43,7 +58,7 @@ The second bot reuses the client ID and secret from the first. Its login opens a
 
 Send people `KickAutoChat.exe` only. Each person sets up their own Kick app and logs in with their own account. The exe isn't signed, so Windows may show a "Windows protected your PC" warning the first time.
 
-Your keys, login and channels are encrypted in `%LOCALAPPDATA%\KickAutoChat`, not stored in the exe.
+Your keys, login, channels and the settings for running with the stream are encrypted in `%LOCALAPPDATA%\KickAutoChat`, not stored in the exe.
 
 ## Build
 
@@ -59,5 +74,5 @@ The result is `app\KickAutoChat.exe`.
 
 - Two bots at most, with one account and one channel at a time each.
 - Before using it in other people's channels, set `AutoLabel` in `desktop/Bot.cs` to `"(auto)"` and rebuild, so their chat can tell the messages are automated. It is empty by default.
-- The shortest wait is 5 seconds. It runs until you press Stop, unless you set **Stop after**.
+- The shortest wait is 5 seconds. It runs until you press Stop, unless you set **Stop after** or run it with the stream.
 - It slows down when Kick rate limits it, and if Kick refuses a message it skips that one and carries on after at least 60 seconds. It stops if your Kick login no longer works.
