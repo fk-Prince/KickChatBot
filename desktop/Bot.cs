@@ -55,7 +55,13 @@ sealed class Run
     public required bool Loop { get; init; }
     public LiveChat? Chat { get; set; }
     public bool Auto { get; set; }
+    public bool Copy { get; init; }
     public bool SkipEmotes { get; init; }
+    public bool SkipSubscriberEmotes { get; init; }
+    public HashSet<string> FreeEmotes { get; set; } = [];
+    public HashSet<string>? Emotes => SkipSubscriberEmotes ? FreeEmotes : null;
+    public int SlowMode { get; set; }
+    public DateTime RulesAt { get; set; }
     public int Copied { get; set; }
     public int Next { get; set; }
     public int Sent { get; set; }
@@ -79,10 +85,12 @@ sealed partial class Bot(string dataDir, List<Bot> bots)
     static readonly HttpClient chatHttp = new() { Timeout = TimeSpan.FromSeconds(15) };
     LiveChat chat = new(chatHttp);
     readonly List<object> log = [];
+    readonly List<(string Channel, ChatLine Line)> replies = [];
     (string Name, string Slug)? me;
     Run? run;
     CancellationTokenSource? timer;
     DateTime nextAt;
+    (string Channel, DateTime At) lastSent;
     HttpListener? login;
     Task? refreshing;
     string problem = "", autoProblem = "";
@@ -107,6 +115,7 @@ sealed partial class Bot(string dataDir, List<Bot> bots)
     public async Task Load()
     {
         ShareKeys();
+        Listen();
         liveCheck.Tick += (_, _) => _ = CheckLive();
         liveCheck.Start();
         if (settings.Tokens is null) return;
@@ -159,13 +168,30 @@ sealed partial class Bot(string dataDir, List<Bot> bots)
     {
         if (me is null || !Allowed().Contains(slug)) slug = "";
         if (slug == chat.Channel) return;
-        if (run?.Chat == chat) chat = new(chatHttp);
+        if (run?.Chat == chat)
+        {
+            chat = new(chatHttp);
+            Listen();
+        }
         else if (run?.Chat is { } copying && copying.Channel == slug)
         {
             chat.Watch("");
             chat = copying;
         }
         chat.Watch(slug);
+    }
+
+    void Listen()
+    {
+        chat.Received += (channel, line) =>
+        {
+            if (me is not { } mine || line.User.Equals(mine.Name, StringComparison.OrdinalIgnoreCase)) return;
+            if (!line.ReplyTo.Equals(mine.Name, StringComparison.OrdinalIgnoreCase)
+                && !Regex.IsMatch(line.Text, $@"@{Regex.Escape(mine.Name)}(?!\w)", RegexOptions.IgnoreCase)) return;
+            replies.Insert(0, (channel, line));
+            if (replies.Count > 100) replies.RemoveAt(100);
+        };
+        chat.Removed += (channel, match) => replies.RemoveAll(r => r.Channel == channel && match(r.Line));
     }
 
     object State() => new
@@ -185,12 +211,13 @@ sealed partial class Bot(string dataDir, List<Bot> bots)
             sent = run.Sent,
             limit = double.IsInfinity(run.Limit) ? (double?)null : run.Limit,
             upNext = run.Once.Count > 0 ? $"{run.Once[0]} (once)"
-                : run.Chat?.Latest(Names, run.Copied, run.SkipEmotes) is not null ? "the latest chat message"
-                : run.Chat is not null && run.Messages.Count == 0 ? "waiting for someone to chat"
+                : run.Copy && run.Chat?.Latest(Names, run.Copied, run.SkipEmotes, run.Emotes) is not null ? "the latest chat message"
+                : run.Copy && run.Messages.Count == 0 ? "waiting for someone to chat"
                 : run.Loop && run.Messages.Count > 0 ? run.Messages[run.Next] : "a random line",
         },
         next = run is null ? 0 : Math.Max(0, (int)Math.Ceiling((nextAt - DateTime.UtcNow).TotalSeconds)),
         log,
+        replies = replies.Select(r => new { id = r.Line.Id, user = r.Line.User, color = r.Line.Color, text = r.Line.Text, time = r.Line.Time, channel = r.Channel }),
         chat = chat.State(),
     };
 
@@ -238,6 +265,7 @@ sealed partial class Bot(string dataDir, List<Bot> bots)
         problem = "";
         me = null;
         chat.Watch("");
+        replies.Clear();
         settings.Tokens = null;
         settings.Auto = null;
         Save();
@@ -496,7 +524,7 @@ sealed partial class Bot(string dataDir, List<Bot> bots)
         var once = Lines(Text(input, "once"));
         var copy = Text(input, "copy") == "true";
         if (messages.Count == 0 && once.Count == 0 && !copy) throw new KickError(400, "Write at least one message.");
-        return new() { Channel = channel, Min = min, Max = max, Limit = limit, Once = once, Messages = messages, Loop = Text(input, "order") != "random", SkipEmotes = Text(input, "skipEmotes") == "true" };
+        return new() { Channel = channel, Min = min, Max = max, Limit = limit, Once = once, Messages = messages, Loop = Text(input, "order") != "random", Copy = copy, SkipEmotes = Text(input, "skipEmotes") == "true", SkipSubscriberEmotes = Text(input, "skipSubs") != "false" };
     }
 
     async Task Start(JsonObject input, bool auto = false)
@@ -504,13 +532,12 @@ sealed partial class Bot(string dataDir, List<Bot> bots)
         if (me is null) await LoadMe();
         var plan = Plan(input);
         var channel = plan.Channel;
-        var copy = Text(input, "copy") == "true";
         plan.Auto = auto || (run is { Auto: true } && run.Channel == channel);
         plan.Copied = run?.Chat is { } before && before.Channel == channel ? run.Copied : 0;
-        if (copy && run?.Chat?.Channel == channel) Show(channel);
+        if (run?.Chat?.Channel == channel) Show(channel);
         Stop("settings changed");
-        if (copy) Show(channel);
-        if (copy) plan.Chat = chat;
+        Show(channel);
+        plan.Chat = chat;
         run = plan;
         Note($"Started in {channel}{(auto ? " because the stream is live" : "")}, {(double.IsInfinity(plan.Limit) ? "no message limit" : $"up to {plan.Limit} messages")}.");
         timer = new();
@@ -575,13 +602,19 @@ sealed partial class Bot(string dataDir, List<Bot> bots)
 
     async Task Loop(Run r, CancellationToken cancel)
     {
+        nextAt = DateTime.UtcNow.AddSeconds(1);
+        await LoadRules(r);
         double wait = 1;
+        if (r.SlowMode > 0 && lastSent.Channel == r.Channel) wait = Math.Max(1, r.SlowMode + 2 - (DateTime.UtcNow - lastSent.At).TotalSeconds);
         while (run == r)
         {
             nextAt = DateTime.UtcNow.AddSeconds(wait);
             try { await Task.Delay(TimeSpan.FromSeconds(wait), cancel); }
             catch (OperationCanceledException) { return; }
+            await LoadRules(r);
+            if (run != r) return;
             wait = r.Min + Random.Shared.NextDouble() * (r.Max - r.Min);
+            if (r.SlowMode > 0) wait = Math.Max(wait, r.SlowMode + 2);
             try { await Send(r); }
             catch (Exception e)
             {
@@ -608,9 +641,41 @@ sealed partial class Bot(string dataDir, List<Bot> bots)
                 }
             }
             if (run != r) return;
-            if (r.Once.Count == 0 && r.Messages.Count == 0 && r.Chat is null) Stop("send-once messages are done");
+            if (r.Once.Count == 0 && r.Messages.Count == 0 && !r.Copy) Stop("send-once messages are done");
             else if (r.Sent >= r.Limit) Stop($"reached {r.Limit} messages");
         }
+    }
+
+    async Task LoadRules(Run r)
+    {
+        if (DateTime.UtcNow < r.RulesAt.AddMinutes(2)) return;
+        r.RulesAt = DateTime.UtcNow;
+        var slug = Uri.EscapeDataString(r.Channel);
+        var rules = AskSite($"https://kick.com/api/v2/channels/{slug}/chatroom");
+        var emotes = AskSite($"https://kick.com/emotes/{slug}");
+        if ((await rules as JsonObject)?["slow_mode"] is JsonObject slow)
+        {
+            var seconds = slow["enabled"]?.ToString() == "true" && int.TryParse(slow["message_interval"]?.ToString(), out var n) ? n : 0;
+            if (run == r && seconds > 0 && seconds != r.SlowMode && seconds + 2 > r.Min)
+                Note($"{r.Channel}'s chat allows one message every {seconds}s, so the wait is at least {seconds + 2}s.");
+            r.SlowMode = seconds;
+        }
+        if (await emotes is JsonArray groups)
+            r.FreeEmotes = [.. groups.OfType<JsonObject>().SelectMany(g => (g["emotes"] as JsonArray ?? []).OfType<JsonObject>())
+                .Where(e => e["subscribers_only"]?.ToString() == "false").Select(e => e["id"]?.ToString() ?? "")];
+    }
+
+    static async Task<JsonNode?> AskSite(string address)
+    {
+        try
+        {
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var req = new HttpRequestMessage(HttpMethod.Get, address);
+            req.Headers.UserAgent.ParseAdd("KickAutoChat");
+            using var res = await chatHttp.SendAsync(req, limit.Token);
+            return res.IsSuccessStatusCode ? JsonNode.Parse(await res.Content.ReadAsStringAsync(limit.Token)) : null;
+        }
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or JsonException) { return null; }
     }
 
     async Task Send(Run r)
@@ -623,7 +688,7 @@ sealed partial class Bot(string dataDir, List<Bot> bots)
             r.Once.RemoveAt(0);
         }
         var single = r.Once.Count > 0;
-        var copy = single ? null : r.Chat?.Latest(Names, r.Copied, r.SkipEmotes);
+        var copy = single || !r.Copy ? null : r.Chat?.Latest(Names, r.Copied, r.SkipEmotes, r.Emotes);
         if (!single && copy is null && r.Messages.Count == 0) return;
         var text = single ? Fill(r.Once[0], channel) : copy?.Text ?? Pick(r, channel);
         if (text is null)
@@ -641,9 +706,10 @@ sealed partial class Bot(string dataDir, List<Bot> bots)
         catch (KickError e) when (e.Status is >= 400 and < 500 and not 401 and not 429)
         {
             Advance(r, single, text, copy);
-            throw;
+            throw new KickError(e.Status, $"{e.Message}. The message was: {content}", e.RetryAfter);
         }
         r.Sent++;
+        lastSent = (r.Channel, DateTime.UtcNow);
         Advance(r, single, text, copy);
         Note($"{me?.Name} in {r.Channel}: {content}");
     }

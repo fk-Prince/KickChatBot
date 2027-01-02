@@ -20,6 +20,9 @@ sealed partial class LiveChat(HttpClient http, string socketUrl = "wss://ws-{0}.
 
     public string Channel { get; private set; } = "";
 
+    public event Action<string, ChatLine>? Received;
+    public event Action<string, Predicate<ChatLine>>? Removed;
+
     public object State() => new
     {
         status,
@@ -39,14 +42,15 @@ sealed partial class LiveChat(HttpClient http, string socketUrl = "wss://ws-{0}.
         _ = Run(slug, stop.Token);
     }
 
-    public ChatLine? Latest(IEnumerable<string?> mine, int after, bool skipEmotes) => lines.LastOrDefault(l =>
+    public ChatLine? Latest(IEnumerable<string?> mine, int after, bool skipEmotes, HashSet<string>? emotes) => lines.LastOrDefault(l =>
         l.Number > after && l.Text.Trim() is { Length: > 0 } text && !text.StartsWith('!') && !Link().IsMatch(text) && !(skipEmotes && OnlyEmotes(text))
+        && (emotes is null || Emote().Matches(text).All(m => emotes.Contains(m.Groups[1].Value)))
         && !mine.Concat(["KickBot", "BotRix"]).Contains(l.User, StringComparer.OrdinalIgnoreCase));
 
     static bool OnlyEmotes(string text) => Emote().Replace(text, "").EnumerateRunes().All(r => Rune.GetUnicodeCategory(r)
         is UnicodeCategory.OtherSymbol or UnicodeCategory.ModifierSymbol or UnicodeCategory.NonSpacingMark or UnicodeCategory.Format or UnicodeCategory.SpaceSeparator);
 
-    [GeneratedRegex(@"\[emote:\d+:[^\]]*\]")] private static partial Regex Emote();
+    [GeneratedRegex(@"\[emote:(\d+):[^\]]*\]")] private static partial Regex Emote();
     [GeneratedRegex(@"://|\w\.[a-z]{2,}", RegexOptions.IgnoreCase)] private static partial Regex Link();
 
     async Task Run(string slug, CancellationToken cancel)
@@ -150,19 +154,26 @@ sealed partial class LiveChat(HttpClient http, string socketUrl = "wss://ws-{0}.
                 if (line.Id == "" || line.User == "" || lines.Any(l => l.Id == line.Id)) return;
                 lines.Add(line);
                 if (lines.Count > Keep) lines.RemoveAt(0);
+                Received?.Invoke(Channel, line);
                 break;
             case @"App\Events\MessageDeletedEvent":
                 var deleted = Get(data?["message"] as JsonObject, "id");
-                lines.RemoveAll(l => l.Id == deleted);
+                Remove(l => l.Id == deleted);
                 break;
             case @"App\Events\UserBannedEvent":
                 var banned = Get(data?["user"] as JsonObject, "username");
-                lines.RemoveAll(l => l.User.Equals(banned, StringComparison.OrdinalIgnoreCase));
+                Remove(l => l.User.Equals(banned, StringComparison.OrdinalIgnoreCase));
                 break;
             case @"App\Events\ChatroomClearEvent":
-                lines.Clear();
+                Remove(_ => true);
                 break;
         }
+    }
+
+    void Remove(Predicate<ChatLine> match)
+    {
+        lines.RemoveAll(match);
+        Removed?.Invoke(Channel, match);
     }
 
     static JsonObject? Parse(string text)

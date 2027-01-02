@@ -42,9 +42,15 @@ The **Live chat** panel shows new messages from the channel picked under **Send 
 
 It reads the same public feed as Kick's website, which isn't part of Kick's official API. If Kick changes it, the panel may stop working, but sending is separate and carries on.
 
+## Replies to you
+
+Under **Activity**, click **Replies to me** to see only the chat messages that reply to your account or mention it with @. The number counts new ones. It keeps the last 100 until you close the app or log out.
+
+It covers the channel the bot is running in and the one under **Send to**, and each bot has its own list. Kick's private whispers aren't included, because the app can only read public chat.
+
 ## Copy chat
 
-Tick **Copy the latest message someone else types in chat** to send the newest message from another person each time a message is due. It never copies the same message twice, and it skips your own messages, commands that start with `!`, links, and the KickBot and BotRix bots. Tick **Skip messages that are only emotes** to leave those out too.
+Tick **Copy the latest message someone else types in chat** to send the newest message from another person each time a message is due. It never copies the same message twice, and it skips your own messages, commands that start with `!`, links, and the KickBot and BotRix bots. Tick **Skip messages that are only emotes** to leave those out too. **Skip messages with subscriber emotes from any channel** is on by default, because Kick refuses emotes your account hasn't unlocked. Only Kick's free emotes are copied while it is on.
 
 When nobody new has typed, it uses your own list. If the list is empty, it waits. Copied messages are sent from your account, so you are responsible for what they say.
 
@@ -77,4 +83,5 @@ The result is `app\KickAutoChat.exe`.
 - Two bots at most, with one account and one channel at a time each.
 - Before using it in other people's channels, set `AutoLabel` in `desktop/Bot.cs` to `"(auto)"` and rebuild, so their chat can tell the messages are automated. It is empty by default.
 - The shortest wait is 5 seconds. It runs until you press Stop, unless you set **Stop after** or run it with the stream.
-- It slows down when Kick rate limits it, and if Kick refuses a message it skips that one and carries on after at least 60 seconds. It stops if your Kick login no longer works.
+- If the channel has slow mode on, it waits at least that long plus 2 seconds between messages, even if your own wait is shorter.
+- It slows down when Kick rate limits it, and if Kick refuses a message it skips that one, shows it under **Activity**, and carries on after at least 60 seconds. It stops if your Kick login no longer works.
