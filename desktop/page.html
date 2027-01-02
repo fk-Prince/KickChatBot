@@ -13,7 +13,7 @@ button:hover{background:#2a312d}.go{background:var(--green);border-color:var(--g
 button:disabled{opacity:.4;cursor:default}:focus-visible{outline:1px solid var(--text);outline-offset:2px}
 #error{color:#ff9c8f;padding:12px 24px 0}#error:empty{display:none}
 main{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:20px;max-width:1160px;margin:auto;padding:20px 24px}
-section{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px 20px}.side{display:grid;gap:20px;align-content:start}
+section{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px 20px;min-width:0}.side{display:grid;gap:20px;align-content:start}
 h2{margin:0 0 14px;font-size:16px}label{display:block;margin-bottom:14px;font-weight:600}.hint{margin:0;color:var(--dim);font-size:13px}
 input,select,textarea{display:block;width:100%;margin-top:6px;padding:9px 12px;background:var(--field);color:inherit;border:1px solid #3a443e;border-radius:8px;font:inherit;font-weight:400;transition:border-color .12s}
 input:not([type=checkbox]),select{height:42px}::placeholder{color:#829086}
@@ -27,14 +27,18 @@ select{display:flex;align-items:center;justify-content:space-between}select::pic
 option{display:flex;align-items:center;justify-content:space-between;padding:8px 10px;border-radius:6px;min-height:0}option:hover,option:focus{background:#2a312d;outline:0}option:checked{color:var(--green);font-weight:600}option::checkmark{order:1;color:var(--green)}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 textarea{resize:vertical}.insert{display:flex;gap:8px;align-items:end;margin-bottom:14px}.insert label{flex:1;min-width:0;margin:0}.insert button{height:42px}
-details{margin-bottom:14px}summary{cursor:pointer;font-weight:600;margin-bottom:10px}.check{display:flex;gap:10px;align-items:center;font-weight:400}.check input{width:auto;margin:0}
+details{margin-bottom:14px}summary{cursor:pointer;font-weight:600;margin-bottom:10px}.check{display:flex;gap:10px;align-items:center;font-weight:400}.check input{width:auto;margin:0}.sub{margin-left:28px}label:has(#copy:not(:checked))+.sub{opacity:.5}
 .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 #log{list-style:none;margin:0;padding:0;max-height:300px;overflow:auto;font-size:13px}#log li{display:grid;grid-template-columns:auto 1fr;gap:10px;padding:7px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}#log li:first-child{border:0}#log time{color:var(--dim)}#log:empty::after{content:"Nothing sent yet.";color:var(--dim)}
+#chatStatus{float:right;color:var(--dim);font-size:13px;font-weight:400}#chatStatus.live{color:var(--green)}
+#chat{list-style:none;margin:0;padding:0;height:340px;overflow:auto;overflow-wrap:anywhere}#chat li{padding:3px 0}#chat time{margin-right:8px;color:var(--dim);font-size:13px}#chat small{display:block;color:var(--dim);font-size:13px}#chat b{color:var(--green)}#chat img{height:24px;vertical-align:middle}#chat:empty::after{content:"New messages show up here.";color:var(--dim)}
 footer{display:flex;justify-content:flex-end;gap:8px;max-width:1160px;margin:auto;padding:0 24px 24px}
 .welcome{max-width:420px;margin:12vh auto;text-align:center}.welcome p{margin:0 0 20px;color:var(--dim)}.welcome #problem{color:#ff9c8f}.welcome p:empty{display:none}.welcome .hint{margin:14px 0 0}
 .link{display:block;margin:28px auto 0;padding:4px;border:0;background:none;color:var(--dim);font-size:13px;font-weight:400;text-decoration:underline}.link:hover{background:none;color:var(--text)}
 #setup{max-width:480px;margin-top:6vh;text-align:left}#setup ol{margin:0 0 20px;padding-left:20px}#setup li{margin-bottom:8px}#setup .ticks{list-style:none;margin:8px 0 0;padding:0}#setup .ticks li{display:flex;gap:9px;margin-bottom:4px}.ticks li::before{content:"✓";color:var(--green);font-weight:700}a{color:var(--green)}code{font-family:Consolas,monospace;font-size:14px;user-select:all}
-@media(max-width:760px){main{grid-template-columns:1fr}}</style>
+@media(max-width:760px){main{grid-template-columns:1fr}}
+@media(min-width:1400px){main{grid-template-columns:minmax(0,3fr) minmax(0,3fr) minmax(0,2fr);flex:1}main,footer{width:100%;max-width:1800px}.left{display:contents}
+body,#form,section:has(#chat),section:has(#messages),label:has(#messages){display:flex;flex-direction:column}body{min-height:100vh}#form,label:has(#messages),#messages{flex:1}#messages{resize:none}#chat{flex:1 0 340px;height:0}.side:not(.left){grid-template-rows:auto auto 1fr}}</style>
 <header id="bar"><div class="status"><div id="who" role="status">Loading…</div><div id="upNext" hidden></div></div>
 <div class="actions" id="actions" hidden><button class="go" id="start" form="form">Start</button><button type="button" id="stop">Stop</button><button type="button" id="hide">Minimize to background</button></div></header>
 <div id="error" role="alert"></div>
@@ -43,13 +47,16 @@ footer{display:flex;justify-content:flex-end;gap:8px;max-width:1160px;margin:aut
 <li>Set its redirect URL to <code>%REDIRECT%</code></li><li>Under <b>Scopes requested</b>, tick only these 3:<ul class="ticks"><li>Read user information (including email address)</li><li>Read channel information</li><li>Write to chat feed</li></ul></li><li>Paste its client ID and secret here. They stay on this PC.</li></ol>
 <label>Client ID<input id="clientId" autocomplete="off" spellcheck="false" required></label><label>Client secret<input id="clientSecret" type="password" autocomplete="off" required></label><button class="go">Save</button> <button type="button" id="cancel" hidden>Cancel</button></form>
 <form id="insert"></form><form id="add"></form><form id="form" hidden><main>
-<section><h2>Messages</h2>
-<label>Repeat these, one per line<textarea id="messages" rows="9">What do you think of {game} so far?
+<div class="side left"><section><h2>Messages</h2>
+<label>Repeat these, one per line<textarea id="messages" rows="6">What do you think of {game} so far?
 Live for {uptime} now, who was here from the start?
 Welcome to {channel}'s chat!</textarea></label>
+<label class="check"><input id="copy" type="checkbox">Copy the latest message someone else types in chat</label>
+<label class="check sub"><input id="skipEmotes" type="checkbox">Skip messages that are only emotes</label>
 <div class="insert"><label>Insert a message<input id="nextText" form="insert" autocomplete="off" required></label><button id="insertButton" form="insert">Send next</button></div>
 <label>Send once at the start (optional)<textarea id="once" rows="2"></textarea></label>
-<p class="hint">You can use {channel} {title} {game} {viewers} {uptime} {time}.</p></section>
+<p class="hint">You can use {channel} {title} {game} {viewers} {uptime} {time}. Copying skips commands, links and bots, and uses your list when nobody new has typed.</p></section>
+<section><h2>Live chat<span id="chatStatus" role="status"></span></h2><ul id="chat" tabindex="0" aria-label="Live chat messages"></ul></section></div>
 <div class="side"><section><h2>Channel</h2>
 <div class="insert"><label>Send to<select id="channel"></select></label><button type="button" id="remove" hidden>Remove</button></div>
 <details><summary>Add a channel</summary><label>Channel name or kick.com link<input id="newChannel" form="add" autocomplete="off" required></label>
@@ -61,17 +68,24 @@ Welcome to {channel}'s chat!</textarea></label>
 <p class="hint">Your messages and settings are saved on this PC.</p></section>
 <section><h2>Activity</h2><ul id="log"></ul></section></div></main></form>
 <footer><button type="button" id="logout" hidden>Log out</button><button type="button" id="quit">Quit app</button></footer><script>
-const $=id=>document.getElementById(id),fields=["messages","once","order","min","max","limit"];let editing=false,shown="",channels="",added=[];
+const $=id=>document.getElementById(id),fields=["messages","copy","skipEmotes","once","order","min","max","limit"];let editing=false,shown="",channels="",added=[];
 function picked(){localStorage.setItem("channel",$("channel").value);$("remove").hidden=!added.includes($("channel").value)}
-for(const k of fields){const v=localStorage.getItem(k);if(v!==null)$(k).value=v;$(k).addEventListener("input",()=>localStorage.setItem(k,$(k).value))}
+const prop=k=>$(k).type==="checkbox"?"checked":"value";
+for(const k of fields){const v=localStorage.getItem(k),p=prop(k);if(v!==null)$(k)[p]=p==="checked"?v==="true":v;$(k).addEventListener("input",()=>localStorage.setItem(k,$(k)[p]))}
 async function post(path,body={}){try{const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});const j=await r.json();$("error").textContent=j.error||"";show(j.state);return j}catch{$("error").textContent="Something went wrong. Quit the app and open it again.";return{error:true}}}
 function show(s){if(!s)return;const r=s.run;const setup=!s.user&&(!s.ready||editing);$("setup").hidden=!setup;$("cancel").hidden=!s.ready;$("welcome").hidden=!!s.user||setup;$("problem").textContent=s.problem;$("waiting").hidden=!s.waiting;$("form").hidden=$("actions").hidden=$("logout").hidden=!s.user;$("bar").className=r?"on":"";
 $("who").textContent=!s.user?s.ready?"Not logged in":"Not set up yet":r?"Running in "+r.channel+"'s chat: "+r.sent+(r.limit?" of "+r.limit:"")+" sent, next in "+s.next+"s":"Stopped. Ready to chat as "+s.user;
 $("upNext").hidden=$("insertButton").disabled=!r;$("upNext").textContent=r?"Next: "+r.upNext:"";$("nextText").placeholder=r?"Goes out next, one time only":"Press Start first";
 $("start").textContent=r?"Apply changes":"Start";$("stop").disabled=!r;
 added=s.added;if(s.channels.join()!==channels){channels=s.channels.join();const was=localStorage.getItem("channel");$("channel").replaceChildren(...s.channels.map(c=>new Option(c,c)));if(s.channels.includes(was))$("channel").value=was;$("remove").hidden=!added.includes($("channel").value)}
-const now=JSON.stringify(s.log);if(now!==shown){shown=now;$("log").replaceChildren(...s.log.map(l=>{const li=document.createElement("li"),t=document.createElement("time"),d=document.createElement("span");t.textContent=l.time;d.textContent=l.text;li.append(t,d);return li}))}}
-$("form").onsubmit=e=>{e.preventDefault();post("/start",Object.fromEntries(["channel",...fields].map(k=>[k,$(k).value])))};
+const now=JSON.stringify(s.log);if(now!==shown){shown=now;$("log").replaceChildren(...s.log.map(l=>{const li=document.createElement("li"),t=document.createElement("time"),d=document.createElement("span");t.textContent=l.time;d.textContent=l.text;li.append(t,d);return li}))}showChat(s.chat)}
+function add(tag,parent,text){const e=document.createElement(tag);e.textContent=text;parent.append(e);return e}
+function chatLine(m){const li=document.createElement("li");li.dataset.id=m.id;if(m.replyTo)add("small",li,"Replying to "+m.replyTo);add("time",li,m.time);const name=add("b",li,m.user);if(CSS.supports("color",m.color))name.style.color=`color-mix(in srgb,${m.color} 75%,white)`;li.append(": ");
+m.text.split(/(\[emote:\d+:[^\]]*\])/).forEach(p=>{const e=/^\[emote:(\d+):([^\]]*)\]$/.exec(p);if(!e)return li.append(p);const i=add("img",li,"");i.alt=i.title=e[2];i.src="https://files.kick.com/emotes/"+e[1]+"/fullsize"});return li}
+// Follows new messages unless you have scrolled up to read.
+function showChat(c){$("chatStatus").textContent=c.status;$("chatStatus").className=c.status==="Connected"?"live":"";const box=$("chat"),follow=box.scrollHeight-box.scrollTop-box.clientHeight<40,keep=new Set(c.lines.map(m=>m.id)),have=new Set();
+for(const li of[...box.children])keep.has(li.dataset.id)?have.add(li.dataset.id):li.remove();for(const m of c.lines)if(!have.has(m.id))box.append(chatLine(m));if(follow)box.scrollTop=box.scrollHeight}
+$("form").onsubmit=e=>{e.preventDefault();post("/start",Object.fromEntries(["channel",...fields].map(k=>[k,$(k)[prop(k)]])))};
 $("channel").onchange=picked;$("remove").onclick=()=>post("/channels/remove",{channel:$("channel").value});
 $("add").onsubmit=async e=>{e.preventDefault();const j=await post("/channels/add",{channel:$("newChannel").value,agreed:$("agreed").checked});if(j.channel){$("add").reset();$("channel").value=j.channel;picked()}};
 $("insert").onsubmit=async e=>{e.preventDefault();const j=await post("/next",{text:$("nextText").value});if(!j.error)$("insert").reset()};
@@ -80,4 +94,4 @@ $("login").onclick=()=>post("/login");$("edit").onclick=()=>{editing=true;$("wel
 $("cancel").onclick=()=>{editing=false;$("setup").reset();$("setup").hidden=true;$("welcome").hidden=false};
 $("setup").onsubmit=e=>{e.preventDefault();editing=false;post("/setup",{id:$("clientId").value,secret:$("clientSecret").value});$("setup").reset()};
 for(const k of["hide","quit"])$(k).onclick=()=>window.chrome.webview.postMessage(k);
-async function poll(){try{show(await(await fetch("/state")).json())}catch{}setTimeout(poll,1000)}poll()</script></html>
+async function poll(){try{show(await(await fetch("/state",{method:"POST",body:JSON.stringify({channel:$("channel").value})})).json())}catch{}setTimeout(poll,1000)}poll()</script></html>

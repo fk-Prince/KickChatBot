@@ -31,6 +31,7 @@ sealed class MainForm : Form
     readonly WebView2 view = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(14, 17, 16) };
     readonly NotifyIcon tray = new() { Text = "Kick Auto Chat", Visible = true };
     readonly LoadingDots loading = new() { Dock = DockStyle.Fill };
+    FormWindowState size = FormWindowState.Maximized;
     bool quitting;
 
     public MainForm(string data, EventWaitHandle show)
@@ -45,6 +46,7 @@ sealed class MainForm : Form
         ClientSize = new Size(1040, 760);
         MinimumSize = new Size(420, 480);
         StartPosition = FormStartPosition.CenterScreen;
+        WindowState = size;
         loading.BackColor = BackColor;
         Controls.Add(view);
         Controls.Add(loading);
@@ -141,12 +143,13 @@ sealed class MainForm : Form
     {
         base.OnResize(e);
         if (WindowState == FormWindowState.Minimized) Hide();
+        else if (Visible) size = WindowState;
     }
 
     void Restore()
     {
         Show();
-        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        if (WindowState == FormWindowState.Minimized) WindowState = size;
         Activate();
     }
 

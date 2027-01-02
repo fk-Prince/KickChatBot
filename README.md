@@ -1,8 +1,8 @@
 # Kick Auto Chat
 
-A Windows app that posts messages on a timer from your own Kick account. It is one file, `KickAutoChat.exe`, with nothing else to install on Windows 10 or 11 (64-bit). If the PC is missing Microsoft's WebView2 component, the app offers its download page.
+A Windows app that posts messages on a timer from your own Kick account and shows the channel's live chat. It is one file, `KickAutoChat.exe`, with nothing else to install on Windows 10 or 11 (64-bit). If the PC is missing Microsoft's WebView2 component, the app offers its download page.
 
-![Kick Auto Chat window with a message list, channel, timing and activity log](docs/screenshot.png)
+![Kick Auto Chat window with a message list, live chat, channel, timing and activity log](docs/screenshot.png)
 
 ## Setup
 
@@ -18,6 +18,18 @@ A Windows app that posts messages on a timer from your own Kick account. It is o
 Login opens your browser and uses port 3000 until it finishes. If another program is using that port, the app tells you.
 
 Minimizing or closing the window keeps the app running next to the clock. Use **Quit app** to shut it down.
+
+## Live chat
+
+The **Live chat** panel shows new messages from the channel picked under **Send to**, up to the last 200. It starts empty, because it doesn't load older messages. Messages removed by moderators disappear from it too. Chat is not saved.
+
+It reads the same public feed as Kick's website, which isn't part of Kick's official API. If Kick changes it, the panel may stop working, but sending is separate and carries on.
+
+## Copy chat
+
+Tick **Copy the latest message someone else types in chat** to send the newest message from another person each time a message is due. It never copies the same message twice, and it skips your own messages, commands that start with `!`, links, and the KickBot and BotRix bots. Tick **Skip messages that are only emotes** to leave those out too.
+
+When nobody new has typed, it uses your own list. If the list is empty, it waits. Copied messages are sent from your account, so you are responsible for what they say.
 
 ## Share it
 

@@ -52,6 +52,10 @@ sealed class Run
     public required List<string> Once { get; init; }
     public required List<string> Messages { get; init; }
     public required bool Loop { get; init; }
+    // Set when the run repeats what other people type.
+    public LiveChat? Chat { get; init; }
+    public bool SkipEmotes { get; init; }
+    public int Copied { get; set; }
     public int Next { get; set; }
     public int Sent { get; set; }
     public string Last { get; set; } = "";
@@ -71,6 +75,9 @@ sealed partial class Bot(string dataDir)
     readonly string file = Path.Combine(dataDir, "settings.dat");
     readonly Settings settings = Settings.Load(Path.Combine(dataDir, "settings.dat"));
     readonly HttpClient http = new() { Timeout = TimeSpan.FromSeconds(15) };
+    // Separate from the client above, which carries the Kick login.
+    static readonly HttpClient chatHttp = new() { Timeout = TimeSpan.FromSeconds(15) };
+    LiveChat chat = new(chatHttp);
     readonly List<object> log = [];
     (string Name, string Slug)? me;
     Run? run;
@@ -106,7 +113,7 @@ sealed partial class Bot(string dataDir)
             string? channel = null;
             switch (route)
             {
-                case "GET /state": return (200, State());
+                case "POST /state": Show(Slug(Text(input, "channel"))); return (200, State());
                 case "POST /setup": Setup(input); break;
                 case "POST /login": BeginLogin(); break;
                 case "POST /start": await Start(input); break;
@@ -130,7 +137,23 @@ sealed partial class Bot(string dataDir)
         timer?.Cancel();
         timer = null;
         if (run is not null) Note($"Stopped: {reason}");
+        if (run?.Chat != chat) run?.Chat?.Watch("");
         run = null;
+    }
+
+    // The page sends the channel it has picked each time it asks for the state.
+    void Show(string slug)
+    {
+        if (me is null || !Allowed().Contains(slug)) slug = "";
+        if (slug == chat.Channel) return;
+        // A run that copies chat keeps its connection while you look at another channel.
+        if (run?.Chat == chat) chat = new(chatHttp);
+        else if (run?.Chat is { } copying && copying.Channel == slug)
+        {
+            chat.Watch("");
+            chat = copying;
+        }
+        chat.Watch(slug);
     }
 
     object State() => new
@@ -146,10 +169,14 @@ sealed partial class Bot(string dataDir)
             channel = run.Channel,
             sent = run.Sent,
             limit = double.IsInfinity(run.Limit) ? (double?)null : run.Limit,
-            upNext = run.Once.Count > 0 ? $"{run.Once[0]} (once)" : run.Loop && run.Messages.Count > 0 ? run.Messages[run.Next] : "a random line",
+            upNext = run.Once.Count > 0 ? $"{run.Once[0]} (once)"
+                : run.Chat?.Latest(me?.Name, run.Copied, run.SkipEmotes) is not null ? "the latest chat message"
+                : run.Chat is not null && run.Messages.Count == 0 ? "waiting for someone to chat"
+                : run.Loop && run.Messages.Count > 0 ? run.Messages[run.Next] : "a random line",
         },
         next = run is null ? 0 : Math.Max(0, (int)Math.Ceiling((nextAt - DateTime.UtcNow).TotalSeconds)),
         log,
+        chat = chat.State(),
     };
 
     static string Explain(Exception e) => e is TaskCanceledException ? "Kick took too long to answer." : e.Message;
@@ -187,6 +214,7 @@ sealed partial class Bot(string dataDir)
         CancelLogin();
         problem = "";
         me = null;
+        chat.Watch("");
         settings.Tokens = null;
         Save();
     }
@@ -426,9 +454,14 @@ sealed partial class Bot(string dataDir)
         if (!(limit >= 1)) throw new KickError(400, "Stop after must be 1 or more, or blank for no limit.");
         var messages = Lines(Text(input, "messages"));
         var once = Lines(Text(input, "once"));
-        if (messages.Count == 0 && once.Count == 0) throw new KickError(400, "Write at least one message.");
+        var copy = Text(input, "copy") == "true";
+        if (messages.Count == 0 && once.Count == 0 && !copy) throw new KickError(400, "Write at least one message.");
+        // Applying changes shouldn't repeat a message that was already copied.
+        var copied = run?.Chat is { } before && before.Channel == channel ? run.Copied : 0;
+        if (copy && run?.Chat?.Channel == channel) Show(channel);
         Stop("settings changed");
-        run = new() { Channel = channel, Min = min, Max = max, Limit = limit, Once = once, Messages = messages, Loop = Text(input, "order") != "random" };
+        if (copy) Show(channel);
+        run = new() { Channel = channel, Min = min, Max = max, Limit = limit, Once = once, Messages = messages, Loop = Text(input, "order") != "random", Chat = copy ? chat : null, SkipEmotes = Text(input, "skipEmotes") == "true", Copied = copied };
         Note($"Started in {channel}, {(double.IsInfinity(limit) ? "no message limit" : $"up to {limit} messages")}.");
         timer = new();
         _ = Loop(run, timer.Token);
@@ -469,7 +502,7 @@ sealed partial class Bot(string dataDir)
                 }
             }
             if (run != r) return;
-            if (r.Once.Count == 0 && r.Messages.Count == 0) Stop("send-once messages are done");
+            if (r.Once.Count == 0 && r.Messages.Count == 0 && r.Chat is null) Stop("send-once messages are done");
             else if (r.Sent >= r.Limit) Stop($"reached {r.Limit} messages");
         }
     }
@@ -484,8 +517,9 @@ sealed partial class Bot(string dataDir)
             r.Once.RemoveAt(0);
         }
         var single = r.Once.Count > 0;
-        if (!single && r.Messages.Count == 0) return;
-        var text = single ? Fill(r.Once[0], channel) : Pick(r, channel);
+        var copy = single ? null : r.Chat?.Latest(me?.Name, r.Copied, r.SkipEmotes);
+        if (!single && copy is null && r.Messages.Count == 0) return;
+        var text = single ? Fill(r.Once[0], channel) : copy?.Text ?? Pick(r, channel);
         if (text is null)
         {
             Note("Skipped: every message needs live stream info and the channel is offline.");
@@ -500,19 +534,23 @@ sealed partial class Bot(string dataDir)
         }
         catch (KickError e) when (e.Status is >= 400 and < 500 and not 401 and not 429)
         {
-            Advance(r, single, text);
+            Advance(r, single, text, copy);
             throw;
         }
         r.Sent++;
-        Advance(r, single, text);
+        Advance(r, single, text, copy);
         Note($"{me?.Name} in {r.Channel}: {content}");
     }
 
-    static void Advance(Run r, bool single, string text)
+    static void Advance(Run r, bool single, string text, ChatLine? copy)
     {
         if (single)
         {
             r.Once.RemoveAt(0);
+        }
+        else if (copy is not null)
+        {
+            r.Copied = copy.Number;
         }
         else
         {
