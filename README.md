@@ -21,7 +21,7 @@ Minimizing or closing the window keeps the app running next to the clock. Use **
 
 ## Stream
 
-The **Stream** panel plays the channel picked under **Send to**, using Kick's own embedded player. The volume slider starts at 0, and **Mute** and **Unmute** switch the sound off and back to where it was. **Hide stream** turns the stream off. The app remembers both.
+The **Stream** panel plays the channel picked under **Send to**, using Kick's own embedded player. The volume starts at 0. Drag the slider or type a percentage, and **Mute** and **Unmute** switch the sound off and back to where it was. **Hide stream** turns the stream off. The app remembers both.
 
 The stream stops while the app is minimized or closed to the clock area, and starts again when you open the window. Sending carries on either way.
 
